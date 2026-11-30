@@ -169,7 +169,11 @@ export function SmsCapture() {
         {(status || token) && !token && <p className="mt-1 text-xs text-muted">Si generas uno nuevo, tendrás que pegarlo otra vez en el atajo.</p>}
       </Section>
 
-      <Section n={2} title="Tu nombre en el banco" sub="Tal como aparece en los SMS. Si la plata se mueve entre tus propias cuentas, ese SMS se ignora.">
+      <Section
+        n={2}
+        title="Tu nombre como titular"
+        sub="Tu nombre completo tal como lo escribe el banco en las transferencias (no el del banco ni el de quien te escribe). Así, cuando mueves plata entre tus propias cuentas, ese SMS se ignora."
+      >
         <div className="flex gap-2">
           <input
             value={owner}
@@ -209,13 +213,18 @@ export function SmsCapture() {
             <input
               value={newRef}
               onChange={(e) => setNewRef(e.target.value.replace(/\s/g, '').slice(0, 12))}
-              placeholder="2693"
-              className="w-16 shrink-0 rounded-xl border border-line bg-card px-2 py-2 font-mono font-bold outline-none focus:border-accent"
+              placeholder="ej. 2693"
+              className="w-20 shrink-0 rounded-xl border border-line bg-card px-2 py-2 font-mono text-base font-bold outline-none placeholder:font-sans placeholder:text-sm placeholder:font-normal focus:border-accent"
               aria-label="Tarjeta o cuenta"
             />
             <AccountSelect value={newAcc} accounts={active} onChange={setNewAcc} />
-            <button type="button" onClick={addRef} disabled={!newRef.trim()} className="p-2 text-accent disabled:opacity-30" aria-label="Agregar">
-              <Plus size={18} />
+            <button
+              type="button"
+              onClick={addRef}
+              disabled={!newRef.trim()}
+              className="flex shrink-0 items-center gap-1 rounded-xl bg-accent px-3 py-2 text-sm font-extrabold text-white disabled:opacity-30"
+            >
+              <Plus size={16} /> Agregar
             </button>
           </div>
         </div>
@@ -227,7 +236,7 @@ export function SmsCapture() {
           onChange={(e) => setSample(e.target.value)}
           rows={4}
           placeholder="Debit Card **2693 was used for QAR 84.50 at …"
-          className="w-full rounded-2xl border border-line bg-card2 px-4 py-3 text-sm outline-none focus:border-accent"
+          className="w-full rounded-2xl border border-line bg-card2 px-4 py-3 text-base outline-none focus:border-accent"
         />
         {parsed === null && <p className="mt-2 text-sm text-muted">🙈 Este SMS se ignora (no es una compra ni un ingreso, es un rechazo, o es plata entre tus cuentas).</p>}
         {parsed && (
@@ -293,7 +302,7 @@ function AccountSelect({ value, accounts, onChange }: { value: string; accounts:
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="min-w-0 flex-1 rounded-xl border border-line bg-card px-2 py-2 text-sm font-bold outline-none focus:border-accent"
+      className="min-w-0 flex-1 rounded-xl border border-line bg-card px-2 py-2 text-base font-bold outline-none focus:border-accent"
       aria-label="Cuenta de Racha"
     >
       {!accounts.some((a) => a.id === value) && <option value={value}>— cuenta borrada —</option>}

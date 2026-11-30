@@ -23,7 +23,7 @@ export function CurrencyPicker({ value, onChange }: { value: string; onChange: (
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Buscar moneda o país (ej. Qatar, euro)"
-          className="w-full rounded-xl border border-line bg-card2 py-2.5 pr-3 pl-9 text-sm font-semibold"
+          className="w-full rounded-xl border border-line bg-card2 py-2.5 pr-3 pl-9 text-base font-semibold"
         />
       </div>
       <div className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 py-1">

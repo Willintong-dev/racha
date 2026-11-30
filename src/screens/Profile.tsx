@@ -188,6 +188,13 @@ export function Profile() {
           value={profile.fixedExpenses?.length ? `${money(sumItems(profile.fixedExpenses))}/mes` : 'Ninguno'}
           onClick={() => setItemsOpen('fixed')}
         />
+        {mode === 'supabase' && (
+          <Row
+            label="📩 Registro desde SMS"
+            value={!profile.smsCapture ? 'Configurar' : profile.smsCapture.enabled === false ? 'Apagado' : 'Encendido'}
+            onClick={() => navigate('/perfil/sms')}
+          />
+        )}
         <div className="border-t border-white/5 px-4 py-3">
           <p className="font-bold">Moneda principal</p>
           <p className="mb-2 text-xs text-muted">Totales, límite diario y estadísticas se muestran en esta moneda.</p>

@@ -30,3 +30,6 @@ dist-ssr
 
 # Copias de trabajo de agentes
 .claude/
+
+# Estado local de la CLI de Supabase
+supabase/.temp/

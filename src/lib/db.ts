@@ -42,6 +42,10 @@ export interface Transaction {
   date: string
   note?: string
   createdAt: number
+  /** 'sms' = lo registró el servidor a partir de un SMS del banco (ingest-sms). Ausente = lo registró el usuario. */
+  source?: 'sms'
+  /** Saldo que reportó el banco en ese SMS (en la moneda de la cuenta), para avisar si Racha no cuadra */
+  bankBalance?: number
 }
 
 /** Pago que se repite cada mes (cuota de deuda o gasto fijo), en moneda principal. */
@@ -93,7 +97,21 @@ export interface Profile {
   frozenDays?: string[]
   /** Categorías creadas por el usuario desde "Otros" (ids `c_…`). Viajan con el perfil a la nube. */
   customCategories?: CustomCategory[]
+  /** Registro automático desde los SMS del banco (lo lee la Edge Function ingest-sms) */
+  smsCapture?: SmsCaptureSettings
   onboarded: boolean
+}
+
+/** Misma forma que `SmsCaptureSettings` de supabase/functions/_shared/ingest.ts */
+export interface SmsCaptureSettings {
+  /** false = apagado: los SMS se ignoran */
+  enabled?: boolean
+  /** Nombres del titular como los escribe el banco (para omitir traspasos entre tus cuentas) */
+  ownerNames?: string[]
+  /** Identificador del SMS ("2693", "SAV1", "3001") → id de la cuenta de Racha */
+  accounts?: Record<string, string>
+  /** Comercio en minúsculas → categoría */
+  merchantCategories?: Record<string, string>
 }
 
 export interface Debt {

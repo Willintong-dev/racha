@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { dueInfo, dueLabel } from '../lib/debts'
-import { payDebt } from '../lib/actions'
+import { payDebt, saveSmsSettings } from '../lib/actions'
+import { useAuth } from '../lib/auth'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
@@ -82,6 +83,8 @@ export function Home() {
       {/* Balance del mes: presupuesto del día a día vs lo gastado */}
       <MonthCard />
 
+      <SmsInvite />
+
       <UpcomingPayments />
 
       {/* Últimos movimientos */}
@@ -116,6 +119,32 @@ export function Home() {
 
       <StreakSheet open={streakOpen} onClose={() => setStreakOpen(false)} />
     </Page>
+  )
+}
+
+/** Invitación (una sola vez) a registrar los gastos desde los SMS del banco. Solo con cuenta en la nube. */
+function SmsInvite() {
+  const { profile, userId } = useData()
+  const { mode } = useAuth()
+  const navigate = useNavigate()
+  if (mode !== 'supabase' || profile.smsCapture) return null
+  return (
+    <div className="mt-4 rounded-3xl border border-accent/30 bg-gradient-to-r from-accent/15 to-accent2/10 p-4">
+      <p className="font-black">📩 ¿Registramos tus gastos solos?</p>
+      <p className="mt-1 text-sm text-muted">Con cada SMS del banco (compras, salario, transferencias) Racha anota el movimiento por ti.</p>
+      <div className="mt-3 flex gap-2">
+        <button type="button" onClick={() => navigate('/perfil/sms')} className="grad rounded-xl px-4 py-2 font-extrabold text-white">
+          Configurar
+        </button>
+        <button
+          type="button"
+          onClick={() => void saveSmsSettings(userId, { enabled: false })}
+          className="rounded-xl px-4 py-2 font-bold text-muted"
+        >
+          Ahora no
+        </button>
+      </div>
+    </div>
   )
 }
 

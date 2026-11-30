@@ -145,7 +145,12 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
       date,
       note: note.trim() || undefined,
       createdAt: e?.createdAt ?? Date.now(),
+      // Un movimiento que llegó por SMS sigue marcado como automático aunque se edite
+      source: e?.source,
+      bankBalance: e?.bankBalance,
     }
+    if (tx.source === undefined) delete tx.source
+    if (tx.bankBalance === undefined) delete tx.bankBalance
     await saveTransaction(tx, !e)
     navigator.vibrate?.([10, 40, 20])
     onClose()

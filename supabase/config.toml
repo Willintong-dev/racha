@@ -1,0 +1,6 @@
+# Configuración mínima para la CLI de Supabase (solo se usa al desplegar Edge Functions).
+project_id = "racha"
+
+# El atajo de iOS no tiene sesión de Supabase: la función se autentica con el token personal (sms_tokens).
+[functions.ingest-sms]
+verify_jwt = false

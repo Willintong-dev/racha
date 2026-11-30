@@ -100,8 +100,9 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
   // Aquí solo leemos cómo estaba la deuda justo antes, para el XP y la celebración.
   let debtBefore: Debt | undefined
   let paidBefore = 0
+  let prev: Transaction | undefined
   await db.transaction('rw', db.transactions, db.debts, async () => {
-    const prev = isNew ? undefined : await db.transactions.get(tx.id)
+    prev = isNew ? undefined : await db.transactions.get(tx.id)
     await anchorLegacyDebts(tx.userId, [prev?.type === 'pago_deuda' ? prev.debtId : undefined, tx.type === 'pago_deuda' ? tx.debtId : undefined])
     if (isNew && tx.type === 'pago_deuda' && tx.debtId) {
       const raw = await db.debts.get(tx.debtId)
@@ -129,6 +130,11 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
 
   if (debtBefore) await rewardDebtPayment(tx, debtBefore, paidBefore)
 
+  // Compra que llegó por SMS y el usuario le cambió la categoría: la próxima vez ese comercio llega ya bien
+  if (prev?.source === 'sms' && prev.type === 'gasto' && tx.type === 'gasto' && prev.note && tx.categoryId && tx.categoryId !== prev.categoryId) {
+    await learnMerchantCategory(tx.userId, prev.note, tx.categoryId)
+  }
+
   if (tx.type === 'transferencia' && tx.toAccountId && tx.toAmount) {
     await learnRate(tx.userId, tx.accountId, tx.toAccountId, tx.amount, tx.toAmount)
   }
@@ -150,6 +156,22 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
       }
     }
   }
+}
+
+/** Recuerda la categoría de un comercio para los próximos SMS (la usa ingest-sms). */
+export async function learnMerchantCategory(userId: string, merchant: string, categoryId: string) {
+  const key = merchant.trim().toLowerCase()
+  if (!key) return
+  await editProfile(userId, (p) => {
+    const sms = p.smsCapture ?? {}
+    if (sms.merchantCategories?.[key] === categoryId) return undefined
+    return { patch: { smsCapture: { ...sms, merchantCategories: { ...sms.merchantCategories, [key]: categoryId } } }, result: true }
+  })
+}
+
+/** Cambia la configuración del registro desde SMS (viaja con el perfil a la nube, donde la lee ingest-sms). */
+export async function saveSmsSettings(userId: string, patch: Partial<NonNullable<Profile['smsCapture']>>) {
+  await editProfile(userId, (p) => ({ patch: { smsCapture: { ...p.smsCapture, ...patch } }, result: true }))
 }
 
 /** Una transferencia entre monedas distintas nos dice la tasa real que usó el usuario. */

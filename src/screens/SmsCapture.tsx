@@ -1,0 +1,398 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, Check, Copy, Plus, Trash2 } from 'lucide-react'
+import { useData } from '../lib/data'
+import { useAuth } from '../lib/auth'
+import { saveSmsSettings } from '../lib/actions'
+import { celebrate } from '../lib/celebrate'
+import { money } from '../lib/format'
+import {
+  createSmsToken,
+  getSmsTokenStatus,
+  parseBankSms,
+  revokeSmsToken,
+  SHORTCUT_URL,
+  SMS_ENDPOINT,
+  type SmsTokenStatus,
+} from '../lib/smsCapture'
+import { BigButton, Page } from '../components/ui'
+
+/** Pantalla "Registro desde SMS": código personal, nombre en el banco, cuentas, prueba y atajo de iOS. */
+export function SmsCapture() {
+  const navigate = useNavigate()
+  const { mode } = useAuth()
+  const { profile, userId, accounts } = useData()
+  const sms = profile.smsCapture ?? {}
+  const active = accounts.filter((a) => !a.archived)
+  const primary = active.find((a) => a.isPrimary) ?? active[0]
+
+  // --- Código personal ---
+  const [status, setStatus] = useState<SmsTokenStatus | null | undefined>(undefined)
+  const [statusError, setStatusError] = useState('')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (mode !== 'supabase') return
+    let alive = true
+    getSmsTokenStatus()
+      .then((s) => alive && setStatus(s))
+      .catch((e: Error) => alive && setStatusError(e.message))
+    return () => {
+      alive = false
+    }
+  }, [mode])
+
+  const newToken = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const t = await createSmsToken()
+      setToken(t)
+      setStatus({ createdAt: new Date().toISOString(), lastUsedAt: null })
+      setStatusError('')
+      // Generar el código es decir "sí, quiero": se enciende aunque antes hubiera tocado "Ahora no"
+      if (sms.enabled !== true) await saveSmsSettings(userId, { enabled: true })
+    } catch (e) {
+      celebrate.emit({ kind: 'warn', text: `No se pudo crear el código: ${(e as Error).message}` })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const revoke = async () => {
+    if (busy || !confirm('¿Desactivar el código? El atajo dejará de registrar SMS hasta que generes uno nuevo.')) return
+    setBusy(true)
+    try {
+      await revokeSmsToken()
+      setToken('')
+      setStatus(null)
+    } catch (e) {
+      celebrate.emit({ kind: 'warn', text: `No se pudo desactivar: ${(e as Error).message}` })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // --- Nombre en el banco ---
+  const [owner, setOwner] = useState(sms.ownerNames?.[0] ?? '')
+  const ownerSaved = (sms.ownerNames?.[0] ?? '') === owner.trim()
+  const saveOwner = async () => {
+    const v = owner.trim()
+    await saveSmsSettings(userId, { ownerNames: v ? [v] : [] })
+    celebrate.emit({ kind: 'info', text: v ? 'Nombre guardado ✓' : 'Nombre borrado' })
+  }
+
+  // --- Tarjetas y cuentas ---
+  const mapping = sms.accounts ?? {}
+  const [newRef, setNewRef] = useState('')
+  const [newAcc, setNewAcc] = useState(primary?.id ?? '')
+  const setRef = async (ref: string, accountId: string | null) => {
+    const next = { ...mapping }
+    if (accountId) next[ref] = accountId
+    else delete next[ref]
+    await saveSmsSettings(userId, { accounts: next })
+  }
+  const addRef = async () => {
+    const ref = newRef.trim().toUpperCase()
+    if (!ref || !newAcc) return
+    await setRef(ref, newAcc)
+    setNewRef('')
+  }
+
+  // --- Probar un SMS (se lee aquí mismo, no se guarda nada) ---
+  const [sample, setSample] = useState('')
+  const parsed = useMemo(() => (sample.trim() ? parseBankSms(sample, { ownerNames: sms.ownerNames }) : undefined), [sample, sms.ownerNames])
+  const parsedAccount = parsed ? active.find((a) => a.id === mapping[parsed.account.ref]) : undefined
+
+  const enabled = sms.enabled !== false
+
+  if (mode !== 'supabase') {
+    return (
+      <Page>
+        <Back onClick={() => navigate(-1)} />
+        <h1 className="text-2xl font-black">📩 Registro desde SMS</h1>
+        <p className="mt-3 text-muted">Esta función necesita tu cuenta en la nube: el SMS llega al servidor y de ahí a la app.</p>
+      </Page>
+    )
+  }
+
+  return (
+    <Page className="pb-10">
+      <Back onClick={() => navigate(-1)} />
+      <h1 className="text-2xl font-black">📩 Registro desde SMS</h1>
+      <p className="mt-1 text-sm text-muted">
+        Cada vez que tu banco te mande un SMS de una compra o un ingreso, el atajo del iPhone se lo pasa a Racha y queda registrado solo.
+      </p>
+
+      <label className="mt-5 flex items-center justify-between rounded-3xl bg-card p-4">
+        <span>
+          <span className="block font-bold">Registrar desde los SMS</span>
+          <span className="block text-xs text-muted">{enabled ? 'Encendido' : 'Apagado: los SMS se ignoran'}</span>
+        </span>
+        <input
+          type="checkbox"
+          className="h-6 w-6 accent-[var(--color-accent)]"
+          checked={enabled}
+          onChange={(e) => void saveSmsSettings(userId, { enabled: e.target.checked })}
+        />
+      </label>
+
+      <Section n={1} title="Tu código personal" sub="Es la llave del atajo: con él, el servidor sabe que el SMS es tuyo. No lo compartas.">
+        {token ? (
+          <div className="rounded-2xl border border-accent/40 bg-accent/10 p-3">
+            <p className="text-xs font-bold text-accent">Cópialo ahora: por seguridad no se vuelve a mostrar.</p>
+            <CopyField value={token} />
+          </div>
+        ) : status === undefined && !statusError ? (
+          <p className="text-sm text-muted">Revisando…</p>
+        ) : status ? (
+          <p className="text-sm">
+            ✅ Código activo desde {new Date(status.createdAt).toLocaleDateString()}
+            <span className="block text-xs text-muted">
+              {status.lastUsedAt ? `Último SMS recibido: ${new Date(status.lastUsedAt).toLocaleString()}` : 'Todavía no ha llegado ningún SMS.'}
+            </span>
+          </p>
+        ) : (
+          <p className="text-sm text-muted">{statusError ? `No pudimos revisar el código (${statusError}).` : 'Aún no tienes código.'}</p>
+        )}
+        <div className="mt-3 flex flex-col gap-2">
+          <BigButton onClick={newToken} disabled={busy}>
+            {status || token ? 'Generar un código nuevo' : 'Generar mi código'}
+          </BigButton>
+          {(status || token) && (
+            <button type="button" onClick={revoke} disabled={busy} className="py-2 text-sm font-bold text-bad disabled:opacity-40">
+              Desactivar el código
+            </button>
+          )}
+        </div>
+        {(status || token) && !token && <p className="mt-1 text-xs text-muted">Si generas uno nuevo, tendrás que pegarlo otra vez en el atajo.</p>}
+      </Section>
+
+      <Section n={2} title="Tu nombre en el banco" sub="Tal como aparece en los SMS. Si la plata se mueve entre tus propias cuentas, ese SMS se ignora.">
+        <div className="flex gap-2">
+          <input
+            value={owner}
+            onChange={(e) => setOwner(e.target.value)}
+            placeholder={profile.name.toUpperCase()}
+            autoCapitalize="characters"
+            className="min-w-0 flex-1 rounded-2xl border border-line bg-card2 px-4 py-3 font-bold outline-none focus:border-accent"
+          />
+          <button
+            type="button"
+            onClick={saveOwner}
+            disabled={ownerSaved}
+            className="grad rounded-2xl px-4 font-extrabold text-white disabled:opacity-40"
+            aria-label="Guardar nombre"
+          >
+            <Check size={20} />
+          </button>
+        </div>
+      </Section>
+
+      <Section
+        n={3}
+        title="Tarjetas y cuentas"
+        sub="El SMS dice de qué tarjeta o cuenta salió la plata (p. ej. 2693, SAV1, 3001). Dinos a qué cuenta de Racha va cada una. Las que no estén aquí van a tu cuenta principal."
+      >
+        <div className="overflow-hidden rounded-2xl bg-card2">
+          {Object.entries(mapping).map(([ref, accId]) => (
+            <div key={ref} className="flex items-center gap-2 border-b border-line px-3 py-2 last:border-0">
+              <span className="w-16 shrink-0 font-mono font-bold">{ref}</span>
+              <AccountSelect value={accId} accounts={active} onChange={(id) => void setRef(ref, id)} />
+              <button type="button" onClick={() => void setRef(ref, null)} className="p-2 text-muted" aria-label={`Quitar ${ref}`}>
+                <Trash2 size={16} />
+              </button>
+            </div>
+          ))}
+          <div className="flex items-center gap-2 px-3 py-2">
+            <input
+              value={newRef}
+              onChange={(e) => setNewRef(e.target.value.replace(/\s/g, '').slice(0, 12))}
+              placeholder="2693"
+              className="w-16 shrink-0 rounded-xl border border-line bg-card px-2 py-2 font-mono font-bold outline-none focus:border-accent"
+              aria-label="Tarjeta o cuenta"
+            />
+            <AccountSelect value={newAcc} accounts={active} onChange={setNewAcc} />
+            <button type="button" onClick={addRef} disabled={!newRef.trim()} className="p-2 text-accent disabled:opacity-30" aria-label="Agregar">
+              <Plus size={18} />
+            </button>
+          </div>
+        </div>
+      </Section>
+
+      <Section n={4} title="Prueba con un SMS" sub="Pega un SMS de tu banco para ver cómo lo entiende Racha. No se guarda nada.">
+        <textarea
+          value={sample}
+          onChange={(e) => setSample(e.target.value)}
+          rows={4}
+          placeholder="Debit Card **2693 was used for QAR 84.50 at …"
+          className="w-full rounded-2xl border border-line bg-card2 px-4 py-3 text-sm outline-none focus:border-accent"
+        />
+        {parsed === null && <p className="mt-2 text-sm text-muted">🙈 Este SMS se ignora (no es una compra ni un ingreso, es un rechazo, o es plata entre tus cuentas).</p>}
+        {parsed && (
+          <div className="mt-2 rounded-2xl bg-card2 p-3 text-sm">
+            <p className="font-bold">
+              {parsed.type === 'gasto' ? '💸 Gasto' : '💰 Ingreso'} · {money(parsed.amount, { currency: parsed.currency })}
+            </p>
+            <p className="text-muted">{parsed.note}</p>
+            <p className="text-muted">
+              {parsed.date}
+              {parsed.time ? ` · ${parsed.time}` : ''} · {parsed.account.ref} →{' '}
+              {parsedAccount ? parsedAccount.name : `${primary?.name ?? '—'} (principal)`}
+            </p>
+            {!parsedAccount && newAcc && (
+              <button type="button" onClick={() => void setRef(parsed.account.ref, newAcc)} className="mt-2 text-sm font-bold text-accent">
+                Asociar {parsed.account.ref} a {active.find((a) => a.id === newAcc)?.name}
+              </button>
+            )}
+          </div>
+        )}
+      </Section>
+
+      <Section n={5} title="Instala el atajo en tu iPhone" sub="Solo se hace una vez.">
+        {SHORTCUT_URL ? (
+          <>
+            <a href={SHORTCUT_URL} target="_blank" rel="noreferrer" className="grad block rounded-2xl py-4 text-center font-extrabold text-white">
+              Instalar atajo «Racha SMS»
+            </a>
+            <p className="mt-2 text-xs text-muted">Cuando te pregunte por el código, pega el del paso 1.</p>
+          </>
+        ) : (
+          <ShortcutGuide />
+        )}
+        <AutomationGuide />
+      </Section>
+    </Page>
+  )
+}
+
+function Back({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="-ml-2 p-2 text-muted" aria-label="Volver">
+      <ArrowLeft />
+    </button>
+  )
+}
+
+function Section({ n, title, sub, children }: { n: number; title: string; sub?: string; children: ReactNode }) {
+  return (
+    <section className="mt-6">
+      <h2 className="flex items-center gap-2 text-lg font-extrabold">
+        <span className="grid h-7 w-7 place-items-center rounded-full bg-accent/20 text-sm text-accent">{n}</span>
+        {title}
+      </h2>
+      {sub && <p className="mt-1 mb-3 text-sm text-muted">{sub}</p>}
+      {children}
+    </section>
+  )
+}
+
+function AccountSelect({ value, accounts, onChange }: { value: string; accounts: { id: string; name: string; currency: string }[]; onChange: (id: string) => void }) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="min-w-0 flex-1 rounded-xl border border-line bg-card px-2 py-2 text-sm font-bold outline-none focus:border-accent"
+      aria-label="Cuenta de Racha"
+    >
+      {!accounts.some((a) => a.id === value) && <option value={value}>— cuenta borrada —</option>}
+      {accounts.map((a) => (
+        <option key={a.id} value={a.id}>
+          {a.name} · {a.currency}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+function CopyField({ value, label }: { value: string; label?: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      celebrate.emit({ kind: 'warn', text: 'No se pudo copiar: mantén presionado el texto para copiarlo' })
+    }
+  }
+  return (
+    <div className="mt-2">
+      {label && <p className="mb-1 text-xs font-bold text-muted">{label}</p>}
+      <div className="flex items-center gap-2 rounded-xl bg-card px-3 py-2">
+        <code className="min-w-0 flex-1 break-all text-xs select-all">{value}</code>
+        <button type="button" onClick={copy} className="shrink-0 p-1 text-accent" aria-label="Copiar">
+          {copied ? <Check size={18} /> : <Copy size={18} />}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Steps({ children }: { children: ReactNode }) {
+  return <ol className="ml-5 list-decimal space-y-2 text-sm">{children}</ol>
+}
+
+/** Cómo armar el atajo a mano (mientras no haya enlace de iCloud publicado) */
+function ShortcutGuide() {
+  return (
+    <div className="rounded-2xl bg-card2 p-4">
+      <p className="mb-3 font-bold">Crear el atajo «Racha SMS»</p>
+      <Steps>
+        <li>
+          Abre la app <b>Atajos</b> → pestaña <b>Atajos</b> → <b>+</b>. Llámalo <b>Racha SMS</b>.
+        </li>
+        <li>
+          Agrega la acción <b>Obtener contenido de URL</b> y pon esta dirección:
+          <CopyField value={SMS_ENDPOINT} />
+        </li>
+        <li>
+          Toca la flecha de la acción: <b>Método</b> = POST.
+        </li>
+        <li>
+          En <b>Encabezados</b> agrega uno: clave <code>Authorization</code>, valor <code>Bearer </code> seguido de tu código (paso 1). Ejemplo:{' '}
+          <code>Bearer rch_…</code>
+        </li>
+        <li>
+          En <b>Cuerpo de la solicitud</b> elige <b>JSON</b>, agrega un campo de texto con clave <code>text</code> y como valor la variable{' '}
+          <b>Entrada del atajo</b>.
+        </li>
+        <li>
+          Agrega <b>Obtener valor del diccionario</b>: clave <code>message</code>, del <b>Contenido de la URL</b>.
+        </li>
+        <li>
+          Agrega <b>Mostrar notificación</b> con el <b>Valor del diccionario</b>. Así ves «✓ Gasto QAR 84.50 · …» cada vez que se registra algo.
+        </li>
+        <li>
+          En los ajustes del atajo (ⓘ) activa <b>Recibir entrada de: Texto</b> (o «Cualquiera»).
+        </li>
+      </Steps>
+    </div>
+  )
+}
+
+/** La automatización no se puede instalar por enlace: iOS obliga a crearla a mano */
+function AutomationGuide() {
+  return (
+    <div className="mt-3 rounded-2xl bg-card2 p-4">
+      <p className="mb-3 font-bold">Que se ejecute solo con cada SMS del banco</p>
+      <Steps>
+        <li>
+          En <b>Atajos</b> → pestaña <b>Automatización</b> → <b>+</b> → <b>Mensaje</b>.
+        </li>
+        <li>
+          En <b>Remitente</b> elige el contacto o número de tu banco (el que te manda los SMS). Opcional: en <b>El mensaje contiene</b> pon{' '}
+          <code>QAR</code>.
+        </li>
+        <li>
+          Marca <b>Ejecutar inmediatamente</b> (y desactiva «Notificar al ejecutar» si no quieres el aviso extra). Toca <b>Siguiente</b>.
+        </li>
+        <li>
+          Elige el atajo <b>Racha SMS</b>. Si te deja escoger la entrada, usa <b>Mensaje</b> (el contenido del SMS).
+        </li>
+      </Steps>
+      <p className="mt-3 text-xs text-muted">Necesita iOS 17 o más nuevo. Para probarlo sin esperar una compra, usa el paso 4 de arriba.</p>
+    </div>
+  )
+}

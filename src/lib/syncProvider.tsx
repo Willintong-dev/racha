@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { useAuth } from './auth'
 import { db } from './db'
 import { supabase } from './supabase'
+import { launch } from './launch'
 import {
   findImportCandidate,
   firstPullUnfinished,
@@ -49,7 +50,7 @@ type Gate =
  * En modo local (o sin sesión) no hace nada y deja pasar a la app tal cual.
  */
 export function SyncProvider({ children }: { children: ReactNode }) {
-  const { user, mode } = useAuth()
+  const { user, mode, loading: authLoading } = useAuth()
   const uid = mode === 'supabase' && user ? user.id : null
   const [gate, setGate] = useState<Gate | null>(null)
   const [state, setState] = useState<SyncState>({ status: 'idle', lastSyncAt: null })
@@ -64,7 +65,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const eng = new SyncEngine(db, supabaseRemote(supabase), uid)
     engine.current = eng
     setState(eng.state)
-    const unsub = eng.subscribe(setState)
+    const unsub = eng.subscribe((s) => {
+      setState(s)
+      // Terminó una vuelta (bien, con error o sin conexión): la pantalla de carga puede irse
+      if (s.status !== 'syncing') launch.syncDone()
+    })
     let cancelled = false
 
     // Dispositivo sin perfil: antes de dejar pasar, hay que bajar lo que tenga la nube.
@@ -97,6 +102,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       lastProgressAt = Date.now()
       setPulling(true)
       if (!waiting) setGate({ uid, phase: 'loading' })
+      // Primera bajada: tiene su propia pantalla con el progreso, la de carga no debe taparla
+      launch.syncDone()
       const stall = setInterval(() => {
         if (!cancelled && inFlight && !waiting && Date.now() - lastProgressAt > STALL_MS) void showOffline(false)
       }, 500)
@@ -192,6 +199,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       db.syncUserId = null
     }
   }, [uid])
+
+  // Sin nube (modo local o sin sesión) no hay nada que esperar en la pantalla de carga.
+  // Mientras se lee la sesión todavía no se sabe si hay usuario: no soltarla aún.
+  useEffect(() => {
+    if (!authLoading && !uid) launch.syncDone()
+  }, [uid, authLoading])
 
   if (!uid) return <>{children}</>
   if (!gate || gate.uid !== uid) return <Splash />

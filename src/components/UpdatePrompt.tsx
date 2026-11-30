@@ -1,41 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { useRegisterSW } from 'virtual:pwa-register/react'
-
-/** Cada cuánto preguntar al servidor si hay un service worker nuevo */
-const CHECK_EVERY_MS = 30 * 60 * 1000
+import { pwa } from '../lib/pwa'
 
 /**
- * Registra el service worker y avisa cuando hay una versión nueva desplegada.
+ * Aviso de versión nueva DURANTE el uso. Al abrir o volver a la app, la pantalla de carga
+ * (LaunchScreen) ya actualiza sola; este aviso cubre las versiones que salen con la app abierta.
  * Vive en main.tsx (no en App) para que los arneses que montan <App/> no dependan
  * del módulo virtual de vite-plugin-pwa.
  */
 export function UpdatePrompt() {
   const [dismissed, setDismissed] = useState(false)
-  const {
-    needRefresh: [needRefresh],
-    updateServiceWorker,
-  } = useRegisterSW({
-    onRegisteredSW(swUrl, registration) {
-      if (!registration) return
-      const check = async () => {
-        // Sin red o con el SW instalándose, no tiene sentido preguntar
-        if (registration.installing || !navigator.onLine) return
-        try {
-          // Evita que una caché HTTP intermedia devuelva el sw.js viejo
-          const res = await fetch(swUrl, { cache: 'no-store', headers: { 'cache-control': 'no-cache' } })
-          if (res.status === 200) await registration.update()
-        } catch {
-          /* sin conexión: se reintenta en la próxima revisión */
-        }
-      }
-      setInterval(check, CHECK_EVERY_MS)
-      // En el celular la PWA vuelve del segundo plano sin recargar: revisar al volver a verla
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') void check()
-      })
-    },
-  })
+  const [needRefresh, setNeedRefresh] = useState(pwa.needRefresh)
+  useEffect(() => pwa.subscribe(setNeedRefresh), [])
 
   const show = needRefresh && !dismissed
 
@@ -63,7 +39,7 @@ export function UpdatePrompt() {
             <motion.button
               type="button"
               whileTap={{ scale: 0.92 }}
-              onClick={() => void updateServiceWorker(true)}
+              onClick={() => void pwa.applyUpdate()}
               className="grad rounded-full px-4 py-2 text-sm font-extrabold text-white shadow-lg shadow-accent/30"
             >
               Actualizar

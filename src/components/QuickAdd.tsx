@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronDown, Trash2 } from 'lucide-react'
 import { useData } from '../lib/data'
@@ -37,7 +37,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
       ? 'Ajuste de saldo'
       : e.type === 'pago_deuda'
         ? 'Pago de deuda'
-        : 'Editar movimiento'
+        : undefined // gasto/ingreso/transferencia: el formulario pone su propio encabezado (con el botón de borrar)
     : undefined
 
   return (
@@ -156,16 +156,50 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
     onClose()
   }
 
+  // Borrar pide un segundo toque (el botón se vuelve "¿Eliminar?") para no borrar por error
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  useEffect(() => {
+    if (!confirmDelete) return
+    const t = setTimeout(() => setConfirmDelete(false), 3000)
+    return () => clearTimeout(t)
+  }, [confirmDelete])
   const remove = async () => {
-    if (!e) return
+    if (!e || saving) return
+    if (!confirmDelete) {
+      navigator.vibrate?.(10)
+      setConfirmDelete(true)
+      return
+    }
+    setSaving(true)
     await deleteTransaction(e.id)
+    navigator.vibrate?.([20, 40, 20])
     celebrate.emit({ kind: 'info', text: 'Movimiento eliminado' })
     onClose()
   }
 
+  const header = e && (
+    <div className="flex items-center gap-2">
+      <h2 className="min-w-0 flex-1 truncate text-lg font-extrabold">Editar movimiento</h2>
+      {e.source === 'sms' && !confirmDelete && <span className="rounded-full bg-accent/20 px-2.5 py-1 text-[11px] font-black text-accent">📩 Del banco</span>}
+      <motion.button
+        type="button"
+        whileTap={{ scale: 0.9 }}
+        onClick={remove}
+        aria-label="Eliminar movimiento"
+        className={`flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full font-extrabold whitespace-nowrap transition-colors ${
+          confirmDelete ? 'bg-bad px-4 text-sm text-white' : 'w-10 bg-bad/15 text-bad'
+        }`}
+      >
+        <Trash2 size={18} />
+        {confirmDelete && '¿Eliminar?'}
+      </motion.button>
+    </div>
+  )
+
   if (isTransfer && active.length < 2) {
     return (
-      <div>
+      <div className="flex flex-col gap-3">
+        {header}
         <ModeTabs mode={mode} onChange={changeMode} />
         <p className="py-10 text-center text-muted">
           Necesitas al menos 2 cuentas para transferir.
@@ -177,7 +211,8 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
+      {header}
       <ModeTabs mode={mode} onChange={changeMode} />
 
       {/* Monto: desliza → ingreso, ← gasto */}
@@ -205,7 +240,7 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
           if (i.offset.x > 60) changeMode('ingreso')
           else if (i.offset.x < -60) changeMode('gasto')
         }}
-        className="cursor-grab touch-pan-y py-2 text-center select-none"
+        className="cursor-grab touch-pan-y text-center select-none"
       >
         <motion.p
           key={mode}
@@ -235,7 +270,7 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
         <p className="-mt-2 text-center text-xs font-bold text-muted">📌 Gasto fijo: ya está en tu presupuesto mensual, no cuenta en tu límite diario.</p>
       )}
 
-      <NumPad value={cross && field === 'to' ? toAmount : amount} onChange={cross && field === 'to' ? setToAmount : setAmount} />
+      <NumPad compact value={cross && field === 'to' ? toAmount : amount} onChange={cross && field === 'to' ? setToAmount : setAmount} />
 
       {/* Opciones que casi nunca hace falta tocar */}
       <div className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5">
@@ -293,19 +328,15 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
         )}
       </AnimatePresence>
 
-      <BigButton onClick={save} disabled={!valid || saving}>
-        <span className="inline-flex items-center gap-2">
-          <Check size={20} strokeWidth={3} />
-          {e ? 'Guardar cambios' : 'Guardar'}
-        </span>
-      </BigButton>
-      {e && (
-        <BigButton variant="danger" onClick={remove}>
+      {/* Siempre a la vista: si la hoja necesita scroll, el botón queda pegado abajo */}
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 bg-card px-5 pt-2 pb-5">
+        <BigButton onClick={save} disabled={!valid || saving}>
           <span className="inline-flex items-center gap-2">
-            <Trash2 size={18} /> Eliminar
+            <Check size={20} strokeWidth={3} />
+            {e ? 'Guardar cambios' : 'Guardar'}
           </span>
         </BigButton>
-      )}
+      </div>
     </div>
   )
 }

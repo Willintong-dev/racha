@@ -265,7 +265,7 @@ export function BigButton({
   )
 }
 
-export function NumPad({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function NumPad({ value, onChange, compact }: { value: string; onChange: (v: string) => void; compact?: boolean }) {
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del']
   const press = (k: string) => {
     navigator.vibrate?.(8)
@@ -286,7 +286,7 @@ export function NumPad({ value, onChange }: { value: string; onChange: (v: strin
           type="button"
           whileTap={{ scale: 0.88, backgroundColor: 'rgba(139,92,246,.35)' }}
           onClick={() => press(k)}
-          className="h-14 rounded-2xl bg-card2 text-2xl font-extrabold"
+          className={`${compact ? 'h-12' : 'h-14'} rounded-2xl bg-card2 text-2xl font-extrabold`}
         >
           {k === 'del' ? '⌫' : k === '.' ? ',' : k}
         </motion.button>

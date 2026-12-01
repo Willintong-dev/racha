@@ -5,7 +5,7 @@ import { checkIn, markReviewed } from '../lib/actions'
 import { Flame } from './Flame'
 import { useQuickAdd } from './QuickAdd'
 import { TxRow } from './TxRow'
-import { Sheet } from './ui'
+import { Sheet, SheetFooter } from './ui'
 
 /** Movimientos de SMS de los últimos días que aún no revisas */
 const REVIEW_WINDOW_MS = 3 * 24 * 3600 * 1000
@@ -122,22 +122,24 @@ export function CloseDayCard() {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              await markReviewed(
-                userId,
-                pending.map((t) => t.id),
-              )
-              setReviewOpen(false)
-            })
-          }
-          className="grad mt-4 w-full rounded-2xl py-3.5 text-lg font-black text-white disabled:opacity-50"
-        >
-          Todo bien ✓
-        </button>
+        <SheetFooter>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await markReviewed(
+                  userId,
+                  pending.map((t) => t.id),
+                )
+                setReviewOpen(false)
+              })
+            }
+            className="grad w-full rounded-2xl py-3.5 text-lg font-black text-white disabled:opacity-50"
+          >
+            Todo bien ✓
+          </button>
+        </SheetFooter>
       </Sheet>
     </>
   )

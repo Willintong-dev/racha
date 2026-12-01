@@ -8,7 +8,7 @@ import { addDays, currencySymbol, dayLabel, formatTyping, money, parseAmount, to
 import { rateOf } from '../lib/finance'
 import { deleteTransaction, saveTransaction } from '../lib/actions'
 import { celebrate } from '../lib/celebrate'
-import { BigButton, Chip, NumPad, Sheet } from './ui'
+import { BigButton, Chip, NumPad, Sheet, SheetFooter } from './ui'
 import { useRateSuggestion } from './currency'
 import { CategoryPicker } from './CategoryPicker'
 
@@ -328,15 +328,15 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
         )}
       </AnimatePresence>
 
-      {/* Siempre a la vista: si la hoja necesita scroll, el botón queda pegado abajo */}
-      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 bg-card px-5 pt-2 pb-5">
+      {/* Al pie de la hoja, fuera del scroll: siempre a la vista y sin tapar nada */}
+      <SheetFooter>
         <BigButton onClick={save} disabled={!valid || saving}>
           <span className="inline-flex items-center gap-2">
             <Check size={20} strokeWidth={3} />
             {e ? 'Guardar cambios' : 'Guardar'}
           </span>
         </BigButton>
-      </div>
+      </SheetFooter>
     </div>
   )
 }

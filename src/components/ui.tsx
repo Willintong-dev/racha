@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { animate, AnimatePresence, motion, useDragControls } from 'framer-motion'
 import { avatarIndex, AVATARS } from '../lib/catalog'
 import type { Wardrobe } from '../lib/db'
@@ -78,27 +79,41 @@ export function Avatar({
 }
 
 /**
- * Con una hoja abierta, la página de atrás no se mueve. En iOS `overflow: hidden` en el body no alcanza:
- * se fija el body en su posición (position: fixed + top) y al cerrar se vuelve al mismo scroll.
+ * Con una hoja abierta, la página de atrás no se mueve: `overflow: hidden` en html/body y, para iPhone,
+ * se cancela cualquier arrastre del dedo que empiece FUERA de una hoja (dentro, la hoja hace su scroll).
+ * No se toca la posición del body (fijarlo descuadra las hojas en la app instalada en iPhone).
  * Cuenta las hojas abiertas, así una hoja dentro de otra no suelta el bloqueo antes de tiempo.
  */
 let locks = 0
-let savedY = 0
+const blockOutside = (e: TouchEvent) => {
+  if (e.target instanceof Element && e.target.closest('[data-sheet]')) return
+  e.preventDefault()
+}
 function useScrollLock(active: boolean) {
   useEffect(() => {
     if (!active) return
-    const b = document.body.style
     if (locks++ === 0) {
-      savedY = window.scrollY
-      Object.assign(b, { position: 'fixed', top: `-${savedY}px`, left: '0', right: '0', overflow: 'hidden' })
+      document.documentElement.style.overflow = 'hidden'
+      document.body.style.overflow = 'hidden'
+      document.addEventListener('touchmove', blockOutside, { passive: false })
     }
     return () => {
       if (--locks === 0) {
-        Object.assign(b, { position: '', top: '', left: '', right: '', overflow: '' })
-        window.scrollTo(0, savedY)
+        document.documentElement.style.overflow = ''
+        document.body.style.overflow = ''
+        document.removeEventListener('touchmove', blockOutside)
       }
     }
   }, [active])
+}
+
+/** Lugar fijo al pie de la hoja abierta (fuera del scroll): ahí va el botón principal, que nunca tapa el contenido */
+const SheetFooterSlot = createContext<HTMLElement | null>(null)
+
+/** Pone su contenido al pie de la hoja (siempre visible). Fuera de una hoja se dibuja donde está. */
+export function SheetFooter({ children }: { children: ReactNode }) {
+  const slot = useContext(SheetFooterSlot)
+  return slot ? createPortal(children, slot) : <>{children}</>
 }
 
 export function Sheet({
@@ -113,6 +128,7 @@ export function Sheet({
   children: ReactNode
 }) {
   const controls = useDragControls()
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null)
   useScrollLock(open)
   return (
     <AnimatePresence>
@@ -126,6 +142,7 @@ export function Sheet({
             onClick={onClose}
           />
           <motion.div
+            data-sheet
             className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] max-w-md flex-col rounded-t-[28px] border-t border-white/10 bg-card pb-[env(safe-area-inset-bottom)] shadow-2xl"
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
@@ -145,7 +162,10 @@ export function Sheet({
             </div>
             {title && <h2 className="px-5 pb-2 text-lg font-extrabold">{title}</h2>}
             {/* min-h-0: sin esto, en una columna flex el contenido no se encoge y nunca hace scroll (en iPhone el dedo movía lo de atrás) */}
-            <div className="no-scrollbar min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-5 pb-5">{children}</div>
+            <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">
+              <SheetFooterSlot.Provider value={footer}>{children}</SheetFooterSlot.Provider>
+            </div>
+            <div ref={setFooter} className="shrink-0 px-5 pb-3 empty:hidden" />
           </motion.div>
         </>
       )}

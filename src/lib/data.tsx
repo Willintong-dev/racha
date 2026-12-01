@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Account, type Debt, type Profile, type Transaction, type Wardrobe } from './db'
 import { useAuth } from './auth'
-import { computeBalances, fixedCategories, levelFromXp, makeToMain, missingRates, overLimitDays, rateOf, type ToMain } from './finance'
+import { computeBalances, fixedCategories, levelFromXp, makeLimitOf, makeToMain, missingRates, overLimitDays, rateOf, variableByDay, type ToMain } from './finance'
 import { computeStreak, type Streak } from './streak'
 import { activeLook } from './game'
 import { setMainCurrency, todayStr } from './format'
@@ -39,6 +39,8 @@ interface Data {
   streak: Streak
   /** Días en que te pasaste del límite diario (el calendario de la racha los pinta en rojo) */
   overDays: Set<string>
+  /** Límite del día a día de una fecha: se ajusta solo con lo que gastaste antes en el periodo de pago (undefined = sin límite) */
+  limitOf: (date: string) => number | undefined
   /** Lo que de verdad lleva puesto tu avatar (los premios de racha se quitan si la racha se apagó) */
   look: Wardrobe
   level: ReturnType<typeof levelFromXp>
@@ -82,7 +84,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const fixedCats = useMemo(() => fixedCategories(profile?.fixedExpenses), [profile?.fixedExpenses])
   const today = useToday()
   const streak = useMemo(() => computeStreak(profile?.checkIns, profile?.frozenDays, today), [profile?.checkIns, profile?.frozenDays, today])
-  const overDays = useMemo(() => overLimitDays(txs ?? [], profile?.dailyLimit, toMain, fixedCats), [txs, profile?.dailyLimit, toMain, fixedCats])
+  const byDay = useMemo(() => variableByDay(txs ?? [], toMain, fixedCats), [txs, toMain, fixedCats])
+  const limitOf = useMemo(
+    () => (profile && debts ? makeLimitOf({ profile, debts, byDay, convert }) : () => undefined),
+    [profile, debts, byDay, convert],
+  )
+  const overDays = useMemo(() => overLimitDays(byDay, limitOf), [byDay, limitOf])
   const level = useMemo(() => levelFromXp(profile?.xp ?? 0), [profile?.xp])
   const look = useMemo(
     () => activeLook(profile?.wardrobe, level.level, profile?.achievements, streak.current),
@@ -94,7 +101,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   setMainCurrency(main)
 
   return (
-    <Ctx.Provider value={{ userId, profile, accounts, txs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, overDays, look, level, pendingSms }}>
+    <Ctx.Provider value={{ userId, profile, accounts, txs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, overDays, limitOf, look, level, pendingSms }}>
       {children}
     </Ctx.Provider>
   )

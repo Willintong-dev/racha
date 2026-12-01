@@ -8,7 +8,7 @@ import {
   type Profile,
   type Transaction,
 } from './db'
-import { legacyAnchor, paidInMonth, withBalance } from './debts'
+import { legacyAnchor, paidInMonth, withBalance, withBalances } from './debts'
 import { freezesOf, itemsForLevel, type Achievement } from './game'
 import {
   computeStreak,
@@ -21,7 +21,7 @@ import {
   xpMultiplier,
 } from './streak'
 import { celebrate } from './celebrate'
-import { categoryBudgets, fixedCategories, isBudgetItem, levelFromXp, makeToMain, payPeriod, rateOf, spentOn, sumItems } from './finance'
+import { categoryBudgets, fixedCategories, isBudgetItem, levelFromXp, makeLimitOf, makeToMain, payPeriod, rateOf, spentOn, sumItems, variableByDay } from './finance'
 import { money, todayStr, uid } from './format'
 import { ACCOUNT_TYPES } from './catalog'
 import { addTemplate, buildTemplate } from '../../supabase/functions/_shared/smsTemplate'
@@ -285,17 +285,23 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
 
   if (tx.type === 'gasto' && tx.date === todayStr()) {
     const p = await db.profiles.get(tx.userId)
-    if (p?.dailyLimit) {
+    if (p && (p.dailyLimit || p.monthlyIncome)) {
       const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter((t) => !t.pending)
       const accounts = await db.accounts.where('userId').equals(tx.userId).toArray()
+      const debts = withBalances(await db.debts.where('userId').equals(tx.userId).toArray(), all)
       const toMain = makeToMain(accounts, p.currency, p.rates)
+      const convert = (amount: number, code: string) => amount * (rateOf(code, p.currency, p.rates) ?? 0)
       const fixed = fixedCategories(p.fixedExpenses)
+      // El límite de hoy se ajusta solo con lo que gastaste antes en el periodo de pago (ver makeLimitOf)
+      const limit = makeLimitOf({ profile: p, debts, byDay: variableByDay(all, toMain, fixed), convert })(tx.date)
       const spent = spentOn(all, tx.date, toMain, fixed)
       // Avisamos solo al cruzar el límite, no en cada gasto posterior (y nunca por un gasto fijo)
-      if (!(tx.categoryId && fixed.has(tx.categoryId)) && spent > p.dailyLimit && spent - toMain(tx.amount, tx.accountId) <= p.dailyLimit) {
+      if (limit !== undefined && !(tx.categoryId && fixed.has(tx.categoryId)) && spent > limit && spent - toMain(tx.amount, tx.accountId) <= limit) {
         celebrate.emit({
           kind: 'warn',
-          text: `Te pasaste del límite de hoy (${money(spent)} de ${money(p.dailyLimit)}). Mañana es otro día 💪`,
+          text: p.monthlyIncome
+            ? `Te pasaste del límite de hoy (${money(spent)} de ${money(limit)}). Lo de más se descuenta de los próximos días 💪`
+            : `Te pasaste del límite de hoy (${money(spent)} de ${money(limit)}). Mañana es otro día 💪`,
         })
       }
     }

@@ -12,7 +12,8 @@
  *  - Abono / débito cuyo ref es el titular (mover plata entre tus cuentas) → se OMITE (null)
  *      "Saving Acc xxx40113101 debited with QAR 14,500.00 for Transfer ref TU NOMBRE at 17:56, 25-Nov-26 ..."
  *  - Rechazos / OTP → se omiten.
- * Pendiente: cobro de cheque (falta un SMS de ejemplo).
+ *  - Cheque cobrado / depositado → gasto / ingreso (el SMS no trae fecha: se usa el día en que llega)
+ *      "Cheque number 1000002 for QAR 7,072.00 has been debited from your account xxx40113001 to MAIN BRANCH. Balance QAR 5,899.43"
  *
  * Para agregar un formato: un objeto más en `PARSERS`.
  */
@@ -41,7 +42,7 @@ export interface ParsedSms {
   hint: 'compra' | 'salario' | 'transferencia'
   /** Nota sugerida para el movimiento */
   note: string
-  /** Fecha local YYYY-MM-DD (la del SMS) */
+  /** Fecha local YYYY-MM-DD (la del SMS; vacía si el SMS no trae fecha → el día en que llegó) */
   date: string
   /** HH:MM */
   time?: string
@@ -225,6 +226,29 @@ const PARSERS: Parser[] = [
         note: /transfer/i.test(purpose) ? `${credited ? 'Transferencia de' : 'Transferencia a'} ${counterparty}` : `${purpose} · ${counterparty}`,
         date,
         time: m[8].padStart(5, '0'),
+        balances: readBalances(text, kind),
+      }
+    },
+  },
+  {
+    // Cheque number 1000002 for QAR 7,072.00 has been debited from your account xxx40113001 to MAIN BRANCH. Balance QAR 5,899.43
+    name: 'cheque',
+    re: new RegExp(String.raw`Cheque\s+(?:number|no\.?|#)\s*(\d+)\s+for\s+([A-Z]{3})\s*([\d.,]+)\s+has\s+been\s+(debited|credited)\s+(?:from|to)\s+your\s+(?:(Current|Savings?)\s+)?(?:account|acc)\s+x*(\d{4,})`, 'i'),
+    map(m, text) {
+      const amount = parseSmsAmount(m[3])
+      if (!(amount > 0)) return null
+      const kind: AccountKind = m[5] ? kindOf(m[5]) : 'current'
+      const credited = /^credited$/i.test(m[4])
+      const counterparty = `Cheque ${m[1]}`
+      return {
+        type: credited ? 'ingreso' : 'gasto',
+        amount,
+        currency: m[2].toUpperCase(),
+        account: { kind, ref: m[6].slice(-4) },
+        counterparty,
+        hint: 'transferencia',
+        note: counterparty,
+        date: findSmsDate(text) ?? '',
         balances: readBalances(text, kind),
       }
     },

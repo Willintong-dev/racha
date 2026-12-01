@@ -70,19 +70,67 @@ export function spentOn(txs: Transaction[], date: string, toMain: ToMain = ident
   return s
 }
 
-/**
- * Días en que gastaste más que tu límite diario (sin gastos fijos), en moneda principal.
- * Ya no rompen la racha: el calendario los pinta en rojo.
- */
-export function overLimitDays(txs: Transaction[], dailyLimit?: number, toMain: ToMain = identity, exclude?: Set<string>) {
-  const out = new Set<string>()
-  if (!dailyLimit) return out
-  const spent = new Map<string, number>()
+/** Gasto "del día a día" por fecha (sin las categorías de gastos fijos y presupuestos), en moneda principal. */
+export function variableByDay(txs: Transaction[], toMain: ToMain = identity, exclude?: Set<string>) {
+  const byDay = new Map<string, number>()
   for (const t of txs) {
     if (t.type !== 'gasto' || (t.categoryId && exclude?.has(t.categoryId))) continue
-    spent.set(t.date, (spent.get(t.date) ?? 0) + toMain(t.amount, t.accountId))
+    byDay.set(t.date, (byDay.get(t.date) ?? 0) + toMain(t.amount, t.accountId))
   }
-  for (const [d, s] of spent) if (s > dailyLimit) out.add(d)
+  return byDay
+}
+
+/** Días entre dos fechas YYYY-MM-DD (b − a) */
+const daysBetween = (a: string, b: string) => Math.round((parseDate(b).getTime() - parseDate(a).getTime()) / 86_400_000)
+
+/**
+ * Límite de un día que se ajusta solo: lo libre que quedaba en el periodo de pago al empezar ese día, repartido
+ * parejo entre los días que faltan (contando ese día). Si un día gastas menos, los siguientes suben; si te pasas, bajan.
+ * Se calcula con lo gastado ANTES de ese día, así no cambia mientras gastas hoy.
+ */
+export function rollingLimit(budget: number, byDay: Map<string, number>, payday: number | undefined, date: string) {
+  const p = payPeriod(payday, date)
+  let before = 0
+  for (const [d, s] of byDay) if (d >= p.start && d < date) before += s
+  return Math.max(0, Math.floor((budget - before) / (daysBetween(date, p.end) + 1)))
+}
+
+/** Lo libre para el día a día en un periodo: ingreso − gastos fijos − cuotas − ahorro (undefined sin ingreso). */
+export function dayToDayBudget(
+  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct'>,
+  debts: Debt[],
+  convert: (amount: number, code: string) => number,
+) {
+  const income = profile.monthlyIncome
+  if (!income) return undefined
+  return income - sumItems(profile.fixedExpenses) - monthlyDebtTotal(profile, debts, convert) - (income * (profile.savingsPct ?? 0)) / 100
+}
+
+/**
+ * Límite de cada día. Con ingreso mensual: el límite que se ajusta solo (ver rollingLimit). Sin ingreso: el límite
+ * diario fijo del perfil. undefined = no hay límite.
+ */
+export function makeLimitOf(p: {
+  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct' | 'payday' | 'dailyLimit'>
+  debts: Debt[]
+  byDay: Map<string, number>
+  convert: (amount: number, code: string) => number
+}): (date: string) => number | undefined {
+  const budget = dayToDayBudget(p.profile, p.debts, p.convert)
+  if (budget === undefined) return () => p.profile.dailyLimit || undefined
+  return (date) => rollingLimit(budget, p.byDay, p.profile.payday, date)
+}
+
+/**
+ * Días en que gastaste más que el límite de ese día (sin gastos fijos), en moneda principal.
+ * No rompen la racha: el calendario los pinta en rojo.
+ */
+export function overLimitDays(byDay: Map<string, number>, limitOf: (date: string) => number | undefined) {
+  const out = new Set<string>()
+  for (const [d, s] of byDay) {
+    const limit = limitOf(d)
+    if (limit !== undefined && s > limit + 0.005) out.add(d)
+  }
   return out
 }
 
@@ -162,8 +210,11 @@ export interface MonthBalance {
   incomeReceived: number
   /** budget − variableSpent (negativo = te pasaste) */
   remaining: number
+  /** Periodo de pago actual */
+  period: Period
+  /** Días del periodo */
   daysInMonth: number
-  /** Día del mes de hoy (1…31) */
+  /** Día del periodo de hoy (1…) */
   day: number
   /** Días que quedan contando hoy */
   daysLeft: number
@@ -171,18 +222,21 @@ export interface MonthBalance {
   expectedByToday: number
   /** Lo que puedes gastar por día el resto del mes (0 si ya no queda) */
   perDayLeft: number
+  /** Límite de hoy: lo que quedaba al empezar el día ÷ días que quedan (no cambia mientras gastas hoy) */
+  todayLimit: number
+  /** Gasto del día a día de hoy */
+  spentToday: number
   status: MonthStatus
 }
 
 /**
- * Balance del mes calendario (del 1 al último día). Todo en moneda principal.
- * verde = vas igual o por debajo del ritmo; amarillo = vas más rápido que el ritmo pero aún te queda;
- * rojo = el gasto del día a día ya superó lo presupuestado para el mes.
- * Nota: `profile.payday` podría usarse para medir de quincena/pago a pago; por ahora usamos el mes calendario.
+ * Balance del periodo de pago (de tu día de pago al día anterior al siguiente; sin día de pago, el mes calendario).
+ * Todo en moneda principal. verde = vas igual o por debajo del ritmo; amarillo = vas más rápido que el ritmo pero
+ * aún te queda; rojo = el gasto del día a día ya superó lo libre del periodo.
  * Devuelve undefined si no hay ingreso mensual.
  */
 export function monthBalance(p: {
-  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct'>
+  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct' | 'payday'>
   debts: Debt[]
   txs: Transaction[]
   toMain: ToMain
@@ -198,29 +252,33 @@ export function monthBalance(p: {
   const saving = (income * (profile.savingsPct ?? 0)) / 100
   const budget = income - fixed - debts - saving
 
-  const key = today.slice(0, 7)
+  const period = payPeriod(profile.payday, today)
   const fixedCats = fixedCategories(profile.fixedExpenses)
   let variableSpent = 0
+  let spentToday = 0
   let fixedSpent = 0
   let debtPaid = 0
   let incomeReceived = 0
   for (const t of txs) {
-    if (!t.date.startsWith(key) || t.date > today) continue
+    if (t.date < period.start || t.date > today) continue
     const v = toMain(t.amount, t.accountId)
     if (t.type === 'gasto') {
       if (t.categoryId && fixedCats.has(t.categoryId)) fixedSpent += v
-      else variableSpent += v
+      else {
+        variableSpent += v
+        if (t.date === today) spentToday += v
+      }
     } else if (t.type === 'pago_deuda') debtPaid += v
     else if (t.type === 'ingreso') incomeReceived += v
   }
 
-  const d = parseDate(today)
-  const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
-  const day = d.getDate()
+  const daysInMonth = daysBetween(period.start, period.end) + 1
+  const day = daysBetween(period.start, today) + 1
   const daysLeft = daysInMonth - day + 1
   const remaining = budget - variableSpent
   const expectedByToday = Math.max(0, budget) * (day / daysInMonth)
   const status: MonthStatus = remaining < 0 ? 'rojo' : variableSpent > expectedByToday + 0.005 ? 'amarillo' : 'verde'
+  const leftAtStartOfDay = budget - (variableSpent - spentToday)
   return {
     income,
     fixed,
@@ -232,11 +290,14 @@ export function monthBalance(p: {
     debtPaid,
     incomeReceived,
     remaining,
+    period,
     daysInMonth,
     day,
     daysLeft,
     expectedByToday,
     perDayLeft: remaining > 0 ? Math.floor(remaining / daysLeft) : 0,
+    todayLimit: Math.max(0, Math.floor(leftAtStartOfDay / daysLeft)),
+    spentToday,
     status,
   }
 }

@@ -148,7 +148,8 @@ export async function ingest(
       counterparty: p.counterparty,
       note: p.note,
       hint: p.hint,
-      date: p.date,
+      // Algunos SMS (cheques) no traen fecha: el día en que llegó
+      date: p.date || utcDay(now),
       bankBalance: p.balances[p.account.kind],
       dedupKey: p.dedupKey,
     }

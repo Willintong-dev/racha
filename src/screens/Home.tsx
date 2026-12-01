@@ -21,13 +21,15 @@ import { Flame, TIERS } from '../components/Flame'
 import { flameTier } from '../lib/streak'
 
 export function Home() {
-  const { profile, accounts, txs, balances, toMain, fixedCats } = useData()
+  const { profile, accounts, txs, balances, toMain, fixedCats, limitOf } = useData()
   const navigate = useNavigate()
   const quickAdd = useQuickAdd()
   const [streakOpen, setStreakOpen] = useState(false)
 
   const { streak, look, level: lvl } = useData()
   const spentToday = spentOn(txs, todayStr(), toMain, fixedCats)
+  // Con ingreso mensual, el límite de hoy se ajusta solo: sube si gastaste menos los días anteriores y baja si te pasaste
+  const todayLimit = limitOf(todayStr())
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches'
 
@@ -63,8 +65,8 @@ export function Home() {
       <BalanceCarousel accounts={accounts.filter((a) => !a.archived)} balances={balances} />
 
       {/* Gasto de hoy vs límite */}
-      {profile.dailyLimit ? (
-        <TodayRing spent={spentToday} limit={profile.dailyLimit} />
+      {todayLimit !== undefined ? (
+        <TodayRing spent={spentToday} limit={todayLimit} rolling={!!profile.monthlyIncome} />
       ) : (
         <motion.button
           type="button"
@@ -246,14 +248,14 @@ function BalanceCarousel({
   )
 }
 
-function TodayRing({ spent, limit }: { spent: number; limit: number }) {
-  const pct = spent / limit
+function TodayRing({ spent, limit, rolling }: { spent: number; limit: number; rolling: boolean }) {
+  const pct = limit > 0 ? spent / limit : spent > 0 ? 2 : 0
   const color = pct < 0.7 ? '#34d399' : pct <= 1 ? '#fbbf24' : '#f87171'
   const left = limit - spent
   return (
     <div className="mt-4 flex items-center gap-5 rounded-3xl bg-card p-4">
-      <Ring value={spent} max={limit} size={96} stroke={11} color={color}>
-        <span className="text-lg font-black">{Math.round(pct * 100)}%</span>
+      <Ring value={spent} max={limit > 0 ? limit : spent || 1} size={96} stroke={11} color={color}>
+        <span className="text-lg font-black">{limit > 0 ? `${Math.round(pct * 100)}%` : '—'}</span>
       </Ring>
       <div className="flex-1">
         <p className="text-xs font-bold tracking-wider text-muted uppercase">Hoy</p>
@@ -263,6 +265,11 @@ function TodayRing({ spent, limit }: { spent: number; limit: number }) {
         <p className="mt-1 text-sm font-bold" style={{ color }}>
           {left >= 0 ? `Te quedan ${money(left)}` : `Te pasaste ${money(-left)}`}
         </p>
+        {rolling && (
+          <p className="mt-0.5 text-xs text-muted">
+            {limit > 0 ? 'Se ajusta cada día: lo que no gastas se suma a los próximos días' : 'Ya usaste lo libre de este periodo'}
+          </p>
+        )}
       </div>
     </div>
   )

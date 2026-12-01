@@ -116,5 +116,18 @@ ok(parseBankSms('', OWNER) === null, 'vacío: null')
 ok(parseBankSms(CARD)?.dedupKey === parseBankSms(CARD.replace(/\n/g, ' '))?.dedupKey, 'mismo SMS con otros saltos de línea → misma clave')
 ok(card?.dedupKey !== parseBankSms(CARD.replace('84.50', '84.51'))?.dedupKey, 'otro monto → otra clave')
 
+// --- Cheque (el SMS no trae fecha) ---
+const CHEQUE = `Cheque number 1000002
+for QAR 7,072.00
+has been debited
+from your account xxx40113001 to MAIN BRANCH.
+Balance QAR 5,899.43
+If Suspicious call 44495095`
+const chq = parseBankSms(CHEQUE, OWNER)
+ok(chq?.parser === 'cheque' && chq.type === 'gasto' && chq.amount === 7072 && chq.currency === 'QAR', `cheque cobrado → gasto QAR 7.072 (${chq?.parser} ${chq?.amount})`)
+ok(chq?.account.kind === 'current' && chq.account.ref === '3001', `cheque: cuenta corriente 3001 (${chq?.account.kind} ${chq?.account.ref})`)
+ok(chq?.note === 'Cheque 1000002' && chq.date === '' && chq.balances.current === 5899.43, `cheque: nota "${chq?.note}", sin fecha, saldo ${chq?.balances.current}`)
+ok(parseBankSms(CHEQUE.replace(/debited\s+from/, 'credited to'), OWNER)?.type === 'ingreso', 'cheque depositado → ingreso')
+
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
 if (failures) process.exit(1)

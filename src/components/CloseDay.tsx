@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useData } from '../lib/data'
+import { money } from '../lib/format'
 import { checkIn, discardPendingSms, markReviewed } from '../lib/actions'
 import { Flame } from './Flame'
 import { useQuickAdd } from './QuickAdd'
@@ -15,7 +16,7 @@ const REVIEW_WINDOW_MS = 3 * 24 * 3600 * 1000
  * Se cierra revisando los movimientos que llegaron por SMS, registrando algo o con "Hoy no gasté nada".
  */
 export function CloseDayCard() {
-  const { userId, txs, streak, pendingSms } = useData()
+  const { userId, txs, streak, pendingSms, currencyOf } = useData()
   const quickAdd = useQuickAdd()
   const [busy, setBusy] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -41,6 +42,27 @@ export function CloseDayCard() {
 
   return (
     <>
+      {/* SMS que Racha no entendió del todo: no cuentan en saldos ni movimientos hasta confirmarlos, así que se ven siempre */}
+      {hasNew && (
+        <motion.button
+          type="button"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          onClick={() => setReviewOpen(true)}
+          className="mt-4 flex w-full items-center gap-3 rounded-3xl border border-warn/40 bg-warn/10 p-3 text-left"
+        >
+          <span className="text-2xl">🕓</span>
+          <span className="min-w-0 flex-1 text-sm">
+            <b>
+              {pendingSms.length} SMS por revisar
+              {pendingSms.length === 1 ? ` · ${money(pendingSms[0].amount, { currency: currencyOf(pendingSms[0].accountId) })}` : ''}
+            </b>
+            <span className="block text-muted">No cuenta en tus saldos hasta que lo confirmes</span>
+          </span>
+          <span className="shrink-0 rounded-xl bg-warn px-3 py-1.5 text-xs font-black text-black">Revisar</span>
+        </motion.button>
+      )}
+
       <AnimatePresence initial={false}>
         {!streak.todayDone ? (
           <motion.div
@@ -86,7 +108,7 @@ export function CloseDayCard() {
               </button>
             </div>
           </motion.div>
-        ) : pending.length > 0 ? (
+        ) : pending.length > 0 && !hasNew ? (
           <motion.button
             key="pending"
             type="button"

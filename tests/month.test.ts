@@ -3,7 +3,7 @@
  * Ejecutar: esbuild tests/month.test.ts --bundle --platform=node --outfile=month.test.mjs --format=esm && node month.test.mjs
  */
 import type { Account, Debt, Transaction } from '../src/lib/db'
-import { makeToMain, monthBalance, rateOf } from '../src/lib/finance'
+import { makeLimitOf, makeToMain, monthBalance, overLimitDays, rateOf, variableByDay } from '../src/lib/finance'
 
 let failures = 0
 const ok = (c: boolean, m: string) => {
@@ -108,6 +108,36 @@ b = run([tx('gasto', 50_000, '2026-02-28')], {}, '2026-02-28')!
 ok(b.daysInMonth === 28 && b.daysLeft === 1 && b.perDayLeft === 1_350_000, `último día de febrero: queda 1 día (${b.perDayLeft})`)
 b = run([tx('gasto', 1_400_000, '2026-11-30')], {}, '2026-11-30')!
 ok(b.status === 'verde' && b.remaining === 0, 'gastar exactamente el presupuesto el último día → verde, te quedan 0')
+
+// --- De pago a pago + límite que se ajusta solo ---
+{
+  const P = { monthlyIncome: 930, savingsPct: 0, payday: 25 } // 930 libres para 25 nov – 24 dic (30 días) = 31/día
+  const lim = (txs: Transaction[], today: string) => {
+    const lo = makeLimitOf({ profile: P, debts: [], byDay: variableByDay(txs, toMain), convert })
+    return lo(today)
+  }
+  ok(lim([], '2026-11-25') === 31, `día 1 del periodo: 930 / 30 = 31 (${lim([], '2026-11-25')})`)
+  // No gastas nada 10 días → los 930 se reparten en 20 días
+  ok(lim([], '2026-12-05') === Math.floor(930 / 20), `sin gastar 10 días sube a ${Math.floor(930 / 20)} (${lim([], '2026-12-05')})`)
+  // Te pasas: gastas 330 el primer día → los 600 que quedan / 29
+  const big = [tx('gasto', 330, '2026-11-25')]
+  ok(lim(big, '2026-11-26') === Math.floor(600 / 29), `si te pasas, baja a ${Math.floor(600 / 29)} (${lim(big, '2026-11-26')})`)
+  ok(lim(big, '2026-11-25') === 31, 'lo que gastas hoy no cambia el límite de hoy')
+  ok(lim([tx('gasto', 2000, '2026-11-25')], '2026-11-30') === 0, 'si ya no queda nada, límite 0')
+  ok(lim([tx('gasto', 500, '2026-11-20')], '2026-11-25') === 31, 'lo del periodo anterior no cuenta')
+  const over = overLimitDays(variableByDay([tx('gasto', 40, '2026-11-25'), tx('gasto', 25, '2026-11-26')], toMain), (d) =>
+    makeLimitOf({ profile: P, debts: [], byDay: variableByDay([tx('gasto', 40, '2026-11-25'), tx('gasto', 25, '2026-11-26')], toMain), convert })(d),
+  )
+  ok(over.has('2026-11-25') && !over.has('2026-11-26'), `días en rojo con el límite de cada día (${[...over]})`)
+  // Sin ingreso: el límite fijo del perfil
+  ok(makeLimitOf({ profile: { dailyLimit: 50 }, debts: [], byDay: new Map(), convert })('2026-11-25') === 50, 'sin ingreso usa el límite fijo')
+
+  const m = monthBalance({ profile: P, debts: [], txs: [tx('gasto', 100, '2026-11-28'), tx('gasto', 20, '2026-12-01')], toMain, convert, today: '2026-12-01' })!
+  ok(m.period.start === '2026-11-25' && m.period.end === '2026-12-24', `"Este mes" va del 25 al 24 (${m.period.start} – ${m.period.end})`)
+  ok(m.daysInMonth === 30 && m.day === 7 && m.daysLeft === 24, `día ${m.day} de ${m.daysInMonth}, quedan ${m.daysLeft}`)
+  ok(near(m.variableSpent, 120) && near(m.remaining, 810), 'cuenta lo gastado desde el 25 nov')
+  ok(m.todayLimit === Math.floor(830 / 24) && near(m.spentToday, 20), `límite de hoy ${m.todayLimit} (sin contar lo de hoy)`)
+}
 
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
 if (failures) process.exitCode = 1

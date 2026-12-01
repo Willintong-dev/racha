@@ -8,7 +8,7 @@ import { db, type CustomCategory, type MonthlyItem, type Profile as ProfileT } f
 import { DEBT_PRESETS, FIXED_PRESETS } from '../lib/catalog'
 import { VISIBLE_ACHIEVEMENTS, FREEZE_MAX, freezesOf, isUnlocked, WARDROBE } from '../lib/game'
 import { monthlyDebtTotal, suggestedDailyLimit, sumItems } from '../lib/finance'
-import { currencyInfo, currencySymbol, formatTyping, money, parseAmount } from '../lib/format'
+import { currencyInfo, currencySymbol, formatTyping, money, parseAmount, todayStr } from '../lib/format'
 import { celebrate } from '../lib/celebrate'
 import { changeMainCurrency, saveCustomCategory, setRate } from '../lib/actions'
 import { Avatar, BigButton, Chip, NumPad, Page, Sheet, XpBar } from '../components/ui'
@@ -31,7 +31,9 @@ export function Profile() {
   const [freezeInfo, setFreezeInfo] = useState(false)
   const [rateFor, setRateFor] = useState<string | null>(null)
 
-  const { streak, look, level: lvl } = useData()
+  const { streak, look, level: lvl, limitOf } = useData()
+  // Con ingreso mensual el límite de cada día se calcula solo (lo libre que queda ÷ días hasta el próximo pago)
+  const autoLimit = profile.monthlyIncome ? limitOf(todayStr()) : undefined
   // Monedas que usas en tus cuentas activas
   const used = [...new Set([main, ...accounts.filter((a) => !a.archived).map((a) => a.currency)])]
   const foreign = used.filter((c) => c !== main)
@@ -143,7 +145,7 @@ export function Profile() {
             </div>
           </motion.div>
         )}
-        {offerLimit && suggestedNow !== undefined && suggestedNow > 0 && suggestedNow !== profile.dailyLimit && (
+        {offerLimit && !profile.monthlyIncome && suggestedNow !== undefined && suggestedNow > 0 && suggestedNow !== profile.dailyLimit && (
           <motion.div
             initial={{ opacity: 0, y: -10, height: 0 }}
             animate={{ opacity: 1, y: 0, height: 'auto' }}
@@ -177,7 +179,11 @@ export function Profile() {
       <h2 className="mt-8 mb-2 text-lg font-extrabold">Ajustes</h2>
       <div className="overflow-hidden rounded-3xl bg-card">
         <Row label="💼 Ingreso mensual" value={profile.monthlyIncome ? money(profile.monthlyIncome) : 'Sin definir'} onClick={() => setIncomeOpen(true)} />
-        <Row label="Límite diario" value={profile.dailyLimit ? money(profile.dailyLimit) : 'Sin definir'} onClick={() => setLimitOpen(true)} />
+        <Row
+          label="Límite diario"
+          value={autoLimit !== undefined ? `Automático · hoy ${money(autoLimit)}` : profile.dailyLimit ? money(profile.dailyLimit) : 'Sin definir'}
+          onClick={() => setLimitOpen(true)}
+        />
         <Row
           label="💳 Cuotas de deudas"
           value={debtsMonthly + sumItems(profile.debtItems) > 0 ? `${money(debtsMonthly + sumItems(profile.debtItems))}/mes` : 'Ninguna'}
@@ -287,7 +293,21 @@ export function Profile() {
       </Sheet>
 
       <Sheet open={limitOpen} onClose={() => setLimitOpen(false)} title="Límite diario">
-        {limitOpen && <LimitEditor onDone={() => setLimitOpen(false)} />}
+        {limitOpen &&
+          (autoLimit !== undefined ? (
+            <div className="text-sm text-muted">
+              <p>
+                Hoy puedes gastar <b className="text-ink">{money(autoLimit)}</b> en el día a día.
+              </p>
+              <p className="mt-2">
+                Se calcula solo cada mañana: lo libre que te queda hasta tu próximo pago, repartido entre los días que faltan. Si un día gastas menos, lo que
+                sobra se suma a los próximos días; si te pasas, se descuenta.
+              </p>
+              <p className="mt-2">Para cambiarlo, ajusta tu ingreso, gastos fijos, presupuestos o ahorro.</p>
+            </div>
+          ) : (
+            <LimitEditor onDone={() => setLimitOpen(false)} />
+          ))}
       </Sheet>
     </Page>
   )

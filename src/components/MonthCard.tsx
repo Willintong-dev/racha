@@ -4,16 +4,19 @@ import { useNavigate } from 'react-router-dom'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useData } from '../lib/data'
 import { monthBalance, type MonthStatus } from '../lib/finance'
-import { money, monthLabel, parseDate, todayStr } from '../lib/format'
+import { money, parseDate, todayStr } from '../lib/format'
 import { AnimatedMoney } from './ui'
 
 const STATUS: Record<MonthStatus, { color: string; emoji: string; text: string }> = {
   verde: { color: '#34d399', emoji: '🟢', text: 'Vas bien' },
   amarillo: { color: '#fbbf24', emoji: '🟡', text: 'Vas más rápido de lo planeado' },
-  rojo: { color: '#f87171', emoji: '🔴', text: 'Estás en rojo este mes' },
+  rojo: { color: '#f87171', emoji: '🔴', text: 'Estás en rojo este periodo' },
 }
 
-/** "Este mes": cuánto te queda para el día a día y si vas a buen ritmo. */
+/** "2026-11-25" → "25 nov" */
+const shortDate = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '')
+
+/** "Este mes" (de día de pago a día de pago): cuánto te queda para el día a día y si vas a buen ritmo. */
 export function MonthCard() {
   const { profile, debts, txs, toMain, convert } = useData()
   const navigate = useNavigate()
@@ -59,7 +62,7 @@ export function MonthCard() {
       className="mt-4 block w-full rounded-3xl bg-card p-4 text-left"
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-bold tracking-wider text-muted uppercase">Este mes · {monthLabel(parseDate(today)).split(' ')[0]}</p>
+        <p className="text-xs font-bold tracking-wider text-muted uppercase">Este mes · {shortDate(b.period.start)} – {shortDate(b.period.end)}</p>
         <motion.span animate={{ rotate: open ? 180 : 0 }} transition={reduce ? { duration: 0 } : undefined} className="text-muted">
           <ChevronDown size={18} />
         </motion.span>
@@ -106,7 +109,7 @@ export function MonthCard() {
       <p className="mt-0.5 text-xs text-muted">
         {b.perDayLeft > 0 ? (
           <>
-            Puedes gastar <b className="text-ink">{money(b.perDayLeft)}/día</b> {b.daysLeft === 1 ? 'hoy, último día del mes' : `los ${b.daysLeft} días que quedan`}
+            Puedes gastar <b className="text-ink">{money(b.perDayLeft)}/día</b> {b.daysLeft === 1 ? 'hoy, último día antes del pago' : `los ${b.daysLeft} días que quedan`}
           </>
         ) : b.budget <= 0 ? (
           'Tus gastos fijos, cuotas y ahorro ya usan todo tu ingreso.'
@@ -130,16 +133,20 @@ export function MonthCard() {
               <HowLine label={`− Ahorro (${profile.savingsPct ?? 0}%)`} value={money(b.saving)} />
               <div className="my-1 h-px bg-line" />
               <HowLine label="= Para el día a día" value={money(b.budget)} strong />
-              <HowLine label="− Gastado este mes" value={money(b.variableSpent)} />
+              <HowLine label={`− Gastado desde el ${shortDate(b.period.start)}`} value={money(b.variableSpent)} />
               <div className="my-1 h-px bg-line" />
               <HowLine label={over ? '= Te pasaste por' : '= Te queda'} value={money(Math.abs(b.remaining))} strong />
               <p className="mt-2 text-muted">
                 No cuenta lo que gastas en tus categorías de gastos fijos
                 {b.fixedSpent > 0 ? ` (llevas ${money(b.fixedSpent)})` : ''}
-                {b.debtPaid > 0 ? ` ni lo que abonas a deudas (${money(b.debtPaid)} este mes)` : ''}.
+                {b.debtPaid > 0 ? ` ni lo que abonas a deudas (${money(b.debtPaid)} en este periodo)` : ''}.
               </p>
               <p className="mt-1 text-muted">
-                Ingresos registrados este mes: <b className="text-ink">{money(b.incomeReceived)}</b> de {money(b.income)} esperados.
+                Límite de hoy: <b className="text-ink">{money(b.todayLimit)}</b>. Se recalcula cada mañana con lo que te queda: si un día gastas menos, los
+                siguientes suben; si te pasas, bajan.
+              </p>
+              <p className="mt-1 text-muted">
+                Ingresos registrados en este periodo: <b className="text-ink">{money(b.incomeReceived)}</b> de {money(b.income)} esperados.
               </p>
             </div>
           </motion.div>

@@ -1,0 +1,73 @@
+# Compila la app de iOS (Capacitor) SIN firmar en una Mac de GitHub y la publica como Racha.ipa en la
+# versión "ios" del repositorio. Se instala en el iPhone con Sideloadly y un Apple ID gratis (dura 7 días).
+# Enlace fijo: https://github.com/Willintong-dev/racha/releases/download/ios/Racha.ipa
+name: App iOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      # Mismos valores públicos que usa la web (la clave "anon" va en el código de la web; los datos los protege RLS)
+      VITE_SUPABASE_URL: https://aairqmvdavkupglmberx.supabase.co
+      VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFhaXJxbXZkYXZrdXBnbG1iZXJ4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0ODkxNzYsImV4cCI6MjExMDA2NTE3Nn0._VZiWGP1kCDoECebzqy6rnWaVHHk-bRtKUQuwMdjHtg
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Dependencias
+        run: npm ci
+
+      - name: Web
+        run: npm run build
+
+      - name: Copiar la web al proyecto iOS
+        run: npx cap sync ios
+
+      - name: Compilar (sin firmar)
+        working-directory: ios/App
+        run: |
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build
+
+      - name: Empaquetar Racha.ipa
+        run: |
+          mkdir -p Payload
+          cp -R ios/App/build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry Racha.ipa Payload
+          ls -lh Racha.ipa
+
+      - name: Publicar en la versión "ios"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios --yes --cleanup-tag || true
+          gh release create ios Racha.ipa \
+            --target "${{ github.sha }}" \
+            --title "Racha para iPhone (prueba #${{ github.run_number }})" \
+            --notes "Build sin firmar de ${GITHUB_SHA::7}. Se instala con Sideloadly y un Apple ID gratis; hay que reinstalar cada 7 días." \
+            --prerelease

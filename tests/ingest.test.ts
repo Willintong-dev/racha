@@ -172,5 +172,62 @@ const NOW = 1_800_000_000_000
   ok(again.body.status === 'duplicate' && s.docs.get(k)?.deleted === true, 'movimiento borrado: el SMS repetido no lo revive')
 }
 
+// --- Otros bancos: IA / lector genérico → por revisar; plantillas aprendidas → directo ---
+const BANCOL = 'Bancolombia le informa Compra por $45.000,00 en EXITO CALLE 80 23:15. 01/12/2026 T.Cred *1234. Inquietudes al 6045109095'
+const BANCOL2 = 'Bancolombia le informa Compra por $8.900,00 en RAPPI COLOMBIA 09:02. 02/12/2026 T.Cred *1234. Inquietudes al 6045109095'
+const copProfile = (extra: Record<string, unknown> = {}) => ({ userId: UID, currency: 'COP', smsCapture: { enabled: true, ...extra } })
+const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'COP', isPrimary: true, archived: false }]
+{
+  // Sin IA: el lector genérico lo entiende y queda por revisar
+  const s = await makeStore({ profile: copProfile(), accounts: copAccounts })
+  const r = await ingest({ token: TOKEN, text: BANCOL }, s, NOW)
+  const t = s.get(r.body.id!)
+  ok(r.status === 201 && r.body.status === 'pending' && /Por revisar/.test(r.body.message), `otro banco sin IA: por revisar (${r.body.message})`)
+  ok(t?.pending === true && t.amount === 45000 && t.note === 'EXITO CALLE 80' && t.date === '2026-12-01' && t.categoryId === 'mercado', `por revisar: monto, comercio, fecha y categoría (${JSON.stringify(t)})`)
+  ok(t?.smsText === BANCOL && (t.smsExtraction as { amountText?: string })?.amountText === '45.000,00', 'guarda el SMS y lo entendido para aprender')
+  ok((await ingest({ token: TOKEN, text: BANCOL }, s, NOW)).body.status === 'duplicate', 'el mismo SMS dos veces: duplicado')
+}
+{
+  // Con IA: usa lo que dice la IA
+  const s = await makeStore({ profile: copProfile(), accounts: copAccounts })
+  let asked = ''
+  const ai = async (text: string, ctx: { currency: string }) => {
+    asked = ctx.currency
+    return { type: 'gasto' as const, amountText: '45.000,00', currency: 'COP', merchantText: 'EXITO CALLE 80', refText: '1234' }
+  }
+  const r = await ingest({ token: TOKEN, text: BANCOL }, s, NOW, ai)
+  ok(r.body.status === 'pending' && asked === 'COP' && s.get(r.body.id!)?.amount === 45000, 'con IA: por revisar con lo que entendió la IA')
+  const none = await ingest({ token: TOKEN, text: 'Bancolombia: 50% OFF en tu próxima compra de COP 100.000' }, s, NOW, async () => 'none')
+  ok(none.body.status === 'ignored', 'la IA dice que no es un movimiento (publicidad): ignorado')
+  const broken = await ingest({ token: TOKEN, text: BANCOL2 }, s, NOW, async () => {
+    throw new Error('sin clave')
+  })
+  ok(broken.body.status === 'pending' && s.get(broken.body.id!)?.amount === 8900, 'la IA falla: usa el lector genérico')
+}
+{
+  // Formato aprendido: entra directo, sin IA y sin revisar
+  const { buildTemplate } = await import('../supabase/functions/_shared/smsTemplate')
+  const tpl = buildTemplate(BANCOL, { type: 'gasto', amountText: '45.000,00', currency: 'COP', merchantText: 'EXITO CALLE 80', refText: '1234' })
+  const s = await makeStore({ profile: copProfile({ templates: [tpl], accounts: { '1234': 'bc' } }), accounts: copAccounts })
+  let aiCalls = 0
+  const r = await ingest({ token: TOKEN, text: BANCOL2 }, s, NOW, async () => {
+    aiCalls++
+    return 'none'
+  })
+  const t = s.get(r.body.id!)
+  ok(r.body.status === 'created' && aiCalls === 0, `plantilla aprendida: registrado directo, sin IA (${r.body.message})`)
+  ok(t?.pending === undefined && t?.amount === 8900 && t?.note === 'Rappi Colombia' && t?.categoryId === 'comida' && t?.date === '2026-12-02', `plantilla: datos (${JSON.stringify(t)})`)
+}
+{
+  // Los rechazos y OTP de cualquier banco nunca llegan a la IA
+  const s = await makeStore({ profile: copProfile(), accounts: copAccounts })
+  let aiCalls = 0
+  const r = await ingest({ token: TOKEN, text: 'Tu compra por COP 20.000 fue rechazada' }, s, NOW, async () => {
+    aiCalls++
+    return 'none'
+  })
+  ok(r.body.status === 'ignored' && aiCalls === 0, 'rechazo de otro banco: ignorado sin IA')
+}
+
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
 if (failures) process.exit(1)

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useData } from '../lib/data'
-import { checkIn, markReviewed } from '../lib/actions'
+import { checkIn, discardPendingSms, markReviewed } from '../lib/actions'
 import { Flame } from './Flame'
 import { useQuickAdd } from './QuickAdd'
 import { TxRow } from './TxRow'
@@ -15,12 +15,14 @@ const REVIEW_WINDOW_MS = 3 * 24 * 3600 * 1000
  * Se cierra revisando los movimientos que llegaron por SMS, registrando algo o con "Hoy no gasté nada".
  */
 export function CloseDayCard() {
-  const { userId, txs, streak } = useData()
+  const { userId, txs, streak, pendingSms } = useData()
   const quickAdd = useQuickAdd()
   const [busy, setBusy] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const since = Date.now() - REVIEW_WINDOW_MS
-  const pending = txs.filter((t) => t.source === 'sms' && !t.reviewed && t.createdAt >= since)
+  // Primero los de bancos nuevos ("por revisar": no cuentan hasta confirmarlos), luego los automáticos sin revisar
+  const pending = [...pendingSms, ...txs.filter((t) => t.source === 'sms' && !t.reviewed && t.createdAt >= since)]
+  const hasNew = pendingSms.length > 0
 
   const run = async (fn: () => Promise<void>) => {
     if (busy) return
@@ -107,19 +109,36 @@ export function CloseDayCard() {
 
       <Sheet open={reviewOpen && pending.length > 0} onClose={() => setReviewOpen(false)} title="Llegó del banco">
         <p className="-mt-1 mb-3 text-sm text-muted">Toca uno para cambiar la categoría o el monto. Si todo está bien, confírmalos de una.</p>
+        {hasNew && (
+          <p className="mb-3 rounded-2xl bg-warn/10 px-3 py-2 text-xs text-warn">
+            🕓 <b>Banco nuevo:</b> Racha lo entendió por su cuenta. Revísalo; al confirmarlo aprende el formato y los siguientes entran solos. Si no
+            es un movimiento, tócale la ✕.
+          </p>
+        )}
         <div className="overflow-hidden rounded-3xl bg-card2">
           {pending.map((tx) => (
-            <button
-              key={tx.id}
-              type="button"
-              onClick={() => {
-                setReviewOpen(false)
-                quickAdd({ edit: tx })
-              }}
-              className="block w-full border-b border-white/5 text-left last:border-0"
-            >
-              <TxRow tx={tx} />
-            </button>
+            <div key={tx.id} className="flex items-center border-b border-white/5 last:border-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewOpen(false)
+                  quickAdd({ edit: tx })
+                }}
+                className="min-w-0 flex-1 text-left"
+              >
+                <TxRow tx={tx} />
+              </button>
+              {tx.pending && (
+                <button
+                  type="button"
+                  onClick={() => void discardPendingSms(tx.id)}
+                  className="mr-2 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-bad/15 font-black text-bad"
+                  aria-label="No es un movimiento"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           ))}
         </div>
         <SheetFooter>

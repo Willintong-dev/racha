@@ -11,6 +11,7 @@ import {
   changeMainCurrency,
   checkIn,
   dismissStreakLoss,
+  discardPendingSms,
   markReviewed,
   repairStreak,
   deleteCustomCategory,
@@ -211,6 +212,25 @@ async function main() {
     await markReviewed(id, [id + 's'])
     ok((await db.transactions.get(id + 's'))?.reviewed === true && (await get(id)).checkIns?.join() === T, 'Revisar los SMS: quedan confirmados y cierra el día')
   }
+  {
+    // SMS de un banco nuevo confirmado: deja de estar "por revisar" y Racha aprende el formato
+    const id = await newProfile({ xp: 0, checkIns: [] })
+    const text = 'Bancolombia le informa Compra por $45.000,00 en EXITO CALLE 80 23:15. 01/12/2026 T.Cred *1234. Inquietudes al 6045109095'
+    await db.transactions.put({
+      id: id + 'p', userId: id, type: 'gasto', amount: 45000, accountId: 'acc-bc', date: T, createdAt: Date.now(), source: 'sms',
+      pending: true, smsText: text,
+      smsExtraction: { type: 'gasto', amountText: '45.000,00', currency: 'COP', merchantText: 'EXITO CALLE 80', refText: '1234' },
+    })
+    await markReviewed(id, [id + 'p'])
+    const t = await db.transactions.get(id + 'p')
+    const p = await get(id)
+    ok(!!t && !t.pending && !t.smsText && t.reviewed === true, 'Por revisar confirmado: cuenta normal y sin el SMS guardado')
+    ok(p.smsCapture?.templates?.length === 1 && p.smsCapture.accounts?.['1234'] === 'acc-bc', 'Aprende la plantilla y la tarjeta 1234 → su cuenta')
+    ok(events.some((e) => e.kind === 'info' && /aprendió/.test(e.text)), 'Avisa que aprendió el formato')
+    await discardPendingSms(id + 'p')
+    ok(!(await db.transactions.get(id + 'p')), 'Descartar borra el movimiento')
+  }
+
   // --- Logros ----------------------------------------------------------------------------
   {
     const id = await newProfile({ xp: 0 })

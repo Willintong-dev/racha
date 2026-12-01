@@ -1,4 +1,5 @@
 import Dexie, { type DBCore, type DBCoreMutateRequest, type DBCoreTransaction, type EntityTable } from 'dexie'
+import type { SmsExtraction, SmsTemplate } from '../../supabase/functions/_shared/smsTemplate'
 
 export type AccountType = 'banco' | 'efectivo' | 'ahorro' | 'digital'
 
@@ -48,7 +49,18 @@ export interface Transaction {
   bankBalance?: number
   /** Movimiento de SMS que el usuario ya revisó (confirmó o editó) */
   reviewed?: boolean
+  /**
+   * SMS de un banco que Racha aún no conoce: lo entendió la IA (o el lector genérico) y espera que el usuario
+   * lo confirme. NO cuenta en saldos ni estadísticas hasta entonces (useData lo deja fuera de `txs`).
+   */
+  pending?: boolean
+  /** Texto del SMS (solo en los "por revisar"): al confirmar, de aquí sale la plantilla del banco */
+  smsText?: string
+  /** Lo que se entendió del SMS, con los textos exactos (ver smsTemplate.ts) */
+  smsExtraction?: SmsExtraction
 }
+
+export type { SmsExtraction } from '../../supabase/functions/_shared/smsTemplate'
 
 /** Pago que se repite cada mes (cuota de deuda o gasto fijo), en moneda principal. */
 export interface MonthlyItem {
@@ -118,6 +130,8 @@ export interface SmsCaptureSettings {
   accounts?: Record<string, string>
   /** Comercio en minúsculas → categoría */
   merchantCategories?: Record<string, string>
+  /** Formatos de otros bancos aprendidos al confirmar un SMS "por revisar" (los usa ingest-sms) */
+  templates?: SmsTemplate[]
 }
 
 export interface Debt {

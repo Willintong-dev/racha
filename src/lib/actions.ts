@@ -24,6 +24,7 @@ import { celebrate } from './celebrate'
 import { fixedCategories, levelFromXp, makeToMain, rateOf, spentOn, sumItems } from './finance'
 import { money, todayStr, uid } from './format'
 import { ACCOUNT_TYPES } from './catalog'
+import { addTemplate, buildTemplate } from '../../supabase/functions/_shared/smsTemplate'
 
 /** Máximo de movimientos al día que dan XP (evita registrar basura para subir de nivel). */
 const XP_TX_CAP_PER_DAY = 10
@@ -146,10 +147,53 @@ export async function dismissStreakLoss(userId: string, lastDay: string) {
 
 /** Revisar movimientos que llegaron por SMS (quedan confirmados) y cerrar el día. */
 export async function markReviewed(userId: string, ids: string[]) {
+  const confirmed: Transaction[] = []
   await db.transaction('rw', db.transactions, async () => {
-    for (const id of ids) await db.transactions.update(id, { reviewed: true })
+    for (const id of ids) {
+      const t = await db.transactions.get(id)
+      if (!t) continue
+      if (t.pending) {
+        // "Por revisar" confirmado tal cual: ahora sí cuenta
+        await db.transactions.put(confirmedCopy(t))
+        confirmed.push(t)
+      } else await db.transactions.update(id, { reviewed: true })
+    }
   })
+  for (const t of confirmed) await learnFromConfirmed(userId, t, t)
   await checkIn(userId)
+}
+
+/** Un "por revisar" ya confirmado: cuenta normal, sin el SMS guardado */
+function confirmedCopy(t: Transaction): Transaction {
+  const out: Transaction = { ...t, reviewed: true }
+  delete out.pending
+  delete out.smsText
+  delete out.smsExtraction
+  return out
+}
+
+/** "No es un movimiento": borra el "por revisar" (el SMS repetido no lo revive, ver ingest-sms). */
+export async function discardPendingSms(id: string) {
+  await db.transactions.delete(id)
+}
+
+/**
+ * El usuario confirmó (tal cual o editado) un SMS de un banco que Racha no conocía: se arma la plantilla de
+ * ese banco para que los siguientes SMS entren solos, y si el SMS traía tarjeta/cuenta, se recuerda a qué
+ * cuenta de Racha va.
+ */
+async function learnFromConfirmed(userId: string, before: Transaction, after: Transaction) {
+  const ex = before.smsExtraction
+  if (!before.smsText || !ex) return
+  const tpl = buildTemplate(before.smsText, { ...ex, type: after.type === 'ingreso' ? 'ingreso' : 'gasto' })
+  await editProfile(userId, (p) => {
+    const sms = p.smsCapture ?? {}
+    const next: NonNullable<Profile['smsCapture']> = { ...sms }
+    if (tpl) next.templates = addTemplate(sms.templates, tpl)
+    if (ex.refText && !sms.accounts?.[ex.refText]) next.accounts = { ...sms.accounts, [ex.refText]: after.accountId }
+    return tpl || next.accounts !== sms.accounts ? { patch: { smsCapture: next }, result: true } : undefined
+  })
+  if (tpl) celebrate.emit({ kind: 'info', text: '🧠 Racha aprendió el formato de tu banco: los próximos SMS entran solos' })
 }
 
 /** Desbloquea logros (una sola celebración aunque sean varios) y suma su XP. */
@@ -227,6 +271,9 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
 
   if (debtBefore) await rewardDebtPayment(tx, debtBefore, paidBefore)
 
+  // Un "por revisar" que el usuario confirmó editándolo: Racha aprende el formato del banco
+  if (prev?.pending) await learnFromConfirmed(tx.userId, prev, tx)
+
   // Compra que llegó por SMS y el usuario le cambió la categoría: la próxima vez ese comercio llega ya bien
   if (prev?.source === 'sms' && prev.type === 'gasto' && tx.type === 'gasto' && prev.note && tx.categoryId && tx.categoryId !== prev.categoryId) {
     await learnMerchantCategory(tx.userId, prev.note, tx.categoryId)
@@ -239,7 +286,7 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
   if (tx.type === 'gasto' && tx.date === todayStr()) {
     const p = await db.profiles.get(tx.userId)
     if (p?.dailyLimit) {
-      const all = await db.transactions.where('userId').equals(tx.userId).toArray()
+      const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter((t) => !t.pending)
       const accounts = await db.accounts.where('userId').equals(tx.userId).toArray()
       const toMain = makeToMain(accounts, p.currency, p.rates)
       const fixed = fixedCategories(p.fixedExpenses)

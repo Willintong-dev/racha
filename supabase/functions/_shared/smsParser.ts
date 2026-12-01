@@ -225,7 +225,7 @@ const PARSERS: Parser[] = [
 ]
 
 /** Hash corto y estable (FNV-1a 64 bits en hex) */
-function fnv64(s: string) {
+export function fnv64(s: string) {
   let h = 0xcbf29ce484222325n
   for (let i = 0; i < s.length; i++) {
     h ^= BigInt(s.charCodeAt(i))
@@ -234,19 +234,46 @@ function fnv64(s: string) {
   return h.toString(16).padStart(16, '0')
 }
 
-/** null = no se registra nada: no es un movimiento reconocible, es un rechazo/OTP, o es plata entre tus cuentas. */
-export function parseBankSms(text: string, opts: ParseOpts = {}): ParsedSms | null {
+/**
+ * Qué es un SMS para Racha:
+ * - 'parsed': un formato conocido con un movimiento.
+ * - 'ignored': no se registra a propósito (rechazo, OTP, plata entre tus cuentas).
+ * - 'unknown': ningún formato conocido lo reconoce (otro banco): lo intentan las plantillas aprendidas y la IA.
+ */
+export type Recognized = { kind: 'parsed'; sms: ParsedSms } | { kind: 'ignored' } | { kind: 'unknown' }
+
+export function recognizeBankSms(text: string, opts: ParseOpts = {}): Recognized {
   const t = text.replace(/\r/g, '').trim()
-  if (!t || IGNORE.test(t)) return null
+  if (!t || IGNORE.test(t)) return { kind: 'ignored' }
   const owners = (opts.ownerNames ?? []).map(norm).filter(Boolean)
   for (const p of PARSERS) {
     const m = p.re.exec(t)
     if (!m) continue
     // Un formato reconocido decide: si lo omite, no se prueba con los demás
     const r = p.map(m, t, owners)
-    if (!r) return null
+    if (!r) return { kind: 'ignored' }
     const key = [r.type, r.account.kind, r.account.ref, r.amount, r.currency, r.counterparty.toLowerCase(), r.date, r.time ?? '']
-    return { ...r, parser: p.name, dedupKey: fnv64(key.join('|')) }
+    return { kind: 'parsed', sms: { ...r, parser: p.name, dedupKey: fnv64(key.join('|')) } }
+  }
+  return { kind: 'unknown' }
+}
+
+/** null = no se registra nada: no es un movimiento reconocible, es un rechazo/OTP, o es plata entre tus cuentas. */
+export function parseBankSms(text: string, opts: ParseOpts = {}): ParsedSms | null {
+  const r = recognizeBankSms(text, opts)
+  return r.kind === 'parsed' ? r.sms : null
+}
+
+/** ¿El SMS trae algún OTP / rechazo? (también lo usan las plantillas y la IA) */
+export const isIgnorableSms = (text: string) => IGNORE.test(text)
+
+/** Primera fecha que aparezca en el texto ("30-Nov-26", "30/11/2026", "2026-11-30"), o null */
+export function findSmsDate(text: string): string | null {
+  const iso = /\b(20\d{2})-(\d{2})-(\d{2})\b/.exec(text)
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
+  for (const m of text.matchAll(/\b(\d{1,2}[-/\s][A-Za-z]{3,9}[-/\s]\d{2,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/g)) {
+    const d = parseSmsDate(m[1])
+    if (d) return d
   }
   return null
 }

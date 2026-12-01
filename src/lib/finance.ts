@@ -261,16 +261,46 @@ export interface CategoryBudget {
   pct: number
 }
 
+/** Periodo de los presupuestos: fechas YYYY-MM-DD, ambas incluidas */
+export interface Period {
+  start: string
+  end: string
+}
+
+const ymd = (y: number, m: number, d: number) => {
+  const dt = new Date(y, m, d)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+}
+/** Día `day` del mes `m` (0-11), o el último día si ese mes es más corto (pago el 31 → 30 de noviembre) */
+const payDate = (y: number, m: number, day: number) => ymd(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()))
+
 /**
- * Cuánto llevas y cuánto te queda este mes de cada presupuesto (gastos mensuales marcados como presupuesto,
- * con categoría). `month` = "YYYY-MM". Varios presupuestos con la misma categoría comparten lo gastado.
+ * Periodo de pago a pago: si te pagan el 25, va del 25 de un mes al 24 del siguiente.
+ * Sin día de pago (o inválido): el mes calendario.
  */
-export function categoryBudgets(items: MonthlyItem[] | undefined, txs: Transaction[], toMain: ToMain = identity, month = todayStr().slice(0, 7)): CategoryBudget[] {
+export function payPeriod(payday: number | undefined, today = todayStr()): Period {
+  const [y, mo] = today.split('-').map(Number)
+  const m = mo - 1
+  if (!payday || !Number.isInteger(payday) || payday < 1 || payday > 31) return { start: ymd(y, m, 1), end: ymd(y, m + 1, 0) }
+  // Inicio: el día de pago de este mes si ya llegó; si no, el del mes pasado
+  const thisMonth = payDate(y, m, payday)
+  const start = today >= thisMonth ? thisMonth : payDate(y, m - 1, payday)
+  const [sy, sm] = start.split('-').map(Number)
+  const next = payDate(sy, sm, payday) // mismo día del mes siguiente al inicio
+  const [ny, nm, nd] = next.split('-').map(Number)
+  return { start, end: ymd(ny, nm - 1, nd - 1) }
+}
+
+/**
+ * Cuánto llevas y cuánto te queda de cada presupuesto (gastos mensuales marcados como presupuesto, con
+ * categoría) en el periodo (ver payPeriod). Varios presupuestos con la misma categoría comparten lo gastado.
+ */
+export function categoryBudgets(items: MonthlyItem[] | undefined, txs: Transaction[], toMain: ToMain = identity, period: Period = payPeriod(undefined)): CategoryBudget[] {
   const list = (items ?? []).filter((i) => isBudgetItem(i) && i.categoryId && i.amount > 0)
   if (!list.length) return []
   const spentBy = new Map<string, number>()
   for (const t of txs) {
-    if (t.type !== 'gasto' || !t.categoryId || !t.date.startsWith(month)) continue
+    if (t.type !== 'gasto' || !t.categoryId || t.date < period.start || t.date > period.end) continue
     spentBy.set(t.categoryId, (spentBy.get(t.categoryId) ?? 0) + toMain(t.amount, t.accountId))
   }
   return list.map((item) => {

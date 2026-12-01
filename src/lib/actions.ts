@@ -21,7 +21,7 @@ import {
   xpMultiplier,
 } from './streak'
 import { celebrate } from './celebrate'
-import { categoryBudgets, fixedCategories, isBudgetItem, levelFromXp, makeToMain, rateOf, spentOn, sumItems } from './finance'
+import { categoryBudgets, fixedCategories, isBudgetItem, levelFromXp, makeToMain, payPeriod, rateOf, spentOn, sumItems } from './finance'
 import { money, todayStr, uid } from './format'
 import { ACCOUNT_TYPES } from './catalog'
 import { addTemplate, buildTemplate } from '../../supabase/functions/_shared/smsTemplate'
@@ -306,14 +306,16 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
 
 /** Si este gasto hizo cruzar el 80 % o el 100 % del presupuesto de su categoría este mes, avisa (una vez por cruce). */
 async function warnBudget(tx: Transaction) {
-  const month = todayStr().slice(0, 7)
-  if (tx.type !== 'gasto' || !tx.categoryId || !tx.date.startsWith(month)) return
+  if (tx.type !== 'gasto' || !tx.categoryId) return
   const p = await db.profiles.get(tx.userId)
+  // Presupuestos de pago a pago (ver payPeriod): un gasto fuera del periodo actual no avisa
+  const period = payPeriod(p?.payday)
+  if (tx.date < period.start || tx.date > period.end) return
   if (!p?.fixedExpenses?.some((i) => i.categoryId === tx.categoryId && isBudgetItem(i))) return
   const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter((t) => !t.pending)
   const accounts = await db.accounts.where('userId').equals(tx.userId).toArray()
   const toMain = makeToMain(accounts, p.currency, p.rates)
-  const b = categoryBudgets(p.fixedExpenses, all, toMain, month).find((x) => x.item.categoryId === tx.categoryId)
+  const b = categoryBudgets(p.fixedExpenses, all, toMain, period).find((x) => x.item.categoryId === tx.categoryId)
   if (!b) return
   const before = (b.spent - toMain(tx.amount, tx.accountId)) / b.item.amount
   if (b.pct > 1 && before <= 1) {

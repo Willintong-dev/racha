@@ -4,7 +4,7 @@
  */
 import { categoryFromRules } from '../supabase/functions/_shared/merchantRules'
 import { cleanName } from '../supabase/functions/_shared/smsParser'
-import { categoryBudgets, isBudgetItem } from '../src/lib/finance'
+import { categoryBudgets, isBudgetItem, payPeriod } from '../src/lib/finance'
 import type { MonthlyItem, Transaction } from '../src/lib/db'
 
 let failures = 0
@@ -56,14 +56,29 @@ const txs = [
   tx('4', 'mercado', 999, '2026-10-30'), // otro mes
   tx('5', 'mercado', 50, '2026-11-15', 'ingreso'), // no es gasto
 ]
-const b = categoryBudgets(items, txs, (a) => a, '2026-11')
+const b = categoryBudgets(items, txs, (a) => a, { start: '2026-11-01', end: '2026-11-30' })
 const merc = b.find((x) => x.item.id === 'm')
 const trans = b.find((x) => x.item.id === 't')
 ok(b.length === 2, `Solo los presupuestos (${b.map((x) => x.item.name)})`)
 ok(merc?.spent === 847.85 && merc.left === 1152.15, `Mercado: llevas 847,85, quedan 1.152,15 (${merc?.spent} / ${merc?.left})`)
 ok(trans?.spent === 73.56 && trans.left === 426.44, `Transporte: llevas 73,56, quedan 426,44`)
-const over = categoryBudgets([items[2]], [tx('9', 'transporte', 600, '2026-11-02')], (a) => a, '2026-11')[0]
+const over = categoryBudgets([items[2]], [tx('9', 'transporte', 600, '2026-11-02')], (a) => a, { start: '2026-11-01', end: '2026-11-30' })[0]
 ok(over.left === -100 && over.pct > 1, 'Pasarse da negativo')
+
+// --- Periodo de pago a pago ---------------------------------------------------------------------
+{
+  const p = payPeriod(25, '2026-12-01')
+  ok(p.start === '2026-11-25' && p.end === '2026-12-24', `Pago el 25, hoy 1 dic: 25 nov – 24 dic (${p.start} – ${p.end})`)
+  const q = payPeriod(25, '2026-12-25')
+  ok(q.start === '2026-12-25' && q.end === '2027-01-24', `Hoy es día de pago: empieza hoy (${q.start} – ${q.end})`)
+  const r = payPeriod(31, '2026-12-01')
+  ok(r.start === '2026-11-30' && r.end === '2026-12-30', `Pago el 31 en noviembre cae el 30 (${r.start} – ${r.end})`)
+  const m = payPeriod(undefined, '2026-12-15')
+  ok(m.start === '2026-12-01' && m.end === '2026-12-31', 'Sin día de pago: mes calendario')
+  // Con el periodo de pago, las compras del 25–30 nov cuentan en diciembre
+  const dec = categoryBudgets(items, txs, (a) => a, payPeriod(25, '2026-12-01')).find((x) => x.item.id === 'm')
+  ok(dec?.spent === 847.85 && dec.left === 1152.15, `1 dic con pago el 25: Mercado lleva 847,85 (${dec?.spent})`)
+}
 
 if (failures) {
   console.log(`${failures} FALLARON`)

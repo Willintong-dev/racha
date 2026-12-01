@@ -2,25 +2,32 @@ import { useMemo } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { useData } from '../lib/data'
-import { categoryBudgets } from '../lib/finance'
-import { money, todayStr } from '../lib/format'
+import { categoryBudgets, payPeriod } from '../lib/finance'
+import { money, parseDate, todayStr } from '../lib/format'
+
+/** "2026-11-25" → "25 nov" */
+const shortDate = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '')
 
 /**
- * "Presupuestos del mes": por cada gasto mensual marcado como presupuesto (Mercado, Transporte…),
- * cuánto llevas y cuánto te queda. Verde < 80 %, amarillo hasta 100 %, rojo si te pasaste.
+ * Presupuestos: por cada gasto mensual marcado como presupuesto (Mercado, Transporte…), cuánto llevas y
+ * cuánto te queda en el periodo de pago actual (del día de pago al día anterior al siguiente pago). Verde < 80 %, amarillo hasta 100 %, rojo si te pasaste.
  */
 export function BudgetsCard() {
   const { profile, txs, toMain } = useData()
   const navigate = useNavigate()
   const reduce = useReducedMotion()
-  const month = todayStr().slice(0, 7)
-  const list = useMemo(() => categoryBudgets(profile.fixedExpenses, txs, toMain, month), [profile.fixedExpenses, txs, toMain, month])
+  const today = todayStr()
+  // De día de pago a día de pago (si te pagan el 25: del 25 al 24 del mes siguiente); sin día de pago, el mes
+  const period = useMemo(() => payPeriod(profile.payday, today), [profile.payday, today])
+  const list = useMemo(() => categoryBudgets(profile.fixedExpenses, txs, toMain, period), [profile.fixedExpenses, txs, toMain, period])
   if (!list.length) return null
 
   return (
     <div className="mt-4 rounded-3xl bg-card p-4">
       <div className="mb-3 flex items-center justify-between">
-        <p className="text-xs font-bold tracking-wider text-muted uppercase">Presupuestos del mes</p>
+        <p className="text-xs font-bold tracking-wider text-muted uppercase">
+          Presupuestos · {shortDate(period.start)} – {shortDate(period.end)}
+        </p>
         <button type="button" onClick={() => navigate('/perfil')} className="text-xs font-bold text-accent">
           Editar
         </button>

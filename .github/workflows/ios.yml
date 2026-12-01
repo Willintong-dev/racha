@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    # Mac Intel: los Mac con chip Apple de GitHub a veces no tienen capacidad y cancelan el job tras 15 min
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       # Mismos valores públicos que usa la web (la clave "anon" va en el código de la web; los datos los protege RLS)

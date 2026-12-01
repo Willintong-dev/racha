@@ -91,6 +91,11 @@ export function TxRow({ tx }: { tx: Transaction }) {
               </span>
             )
           )}
+          {tx.oneOff && (
+            <span className="mr-1 rounded-md bg-white/10 px-1.5 py-px text-[10px] font-extrabold text-muted" title="Pago único: no cuenta en el día a día">
+              1️⃣ ÚNICO
+            </span>
+          )}
           {tx.note && tx.type !== 'ajuste' ? `${v.title} · ` : ''}
           {v.sub}
         </p>

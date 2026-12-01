@@ -283,7 +283,7 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
     await learnRate(tx.userId, tx.accountId, tx.toAccountId, tx.amount, tx.toAmount)
   }
 
-  if (tx.type === 'gasto' && tx.date === todayStr()) {
+  if (tx.type === 'gasto' && !tx.oneOff && tx.date === todayStr()) {
     const p = await db.profiles.get(tx.userId)
     if (p && (p.dailyLimit || p.monthlyIncome)) {
       const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter((t) => !t.pending)
@@ -312,7 +312,7 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
 
 /** Si este gasto hizo cruzar el 80 % o el 100 % del presupuesto de su categoría este mes, avisa (una vez por cruce). */
 async function warnBudget(tx: Transaction) {
-  if (tx.type !== 'gasto' || !tx.categoryId) return
+  if (tx.type !== 'gasto' || tx.oneOff || !tx.categoryId) return
   const p = await db.profiles.get(tx.userId)
   // Presupuestos de pago a pago (ver payPeriod): un gasto fuera del periodo actual no avisa
   const period = payPeriod(p?.payday)

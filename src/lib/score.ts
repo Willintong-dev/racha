@@ -53,7 +53,7 @@ export function healthScore(ctx: ScoreCtx): HealthScore {
     for (const t of recent) {
       if (t.type === 'ajuste') continue
       const spent = days.get(t.date) ?? 0
-      const counts = t.type === 'gasto' && !(t.categoryId && ctx.fixedCats?.has(t.categoryId))
+      const counts = t.type === 'gasto' && !t.oneOff && !(t.categoryId && ctx.fixedCats?.has(t.categoryId))
       days.set(t.date, spent + (counts ? toMain(t.amount, t.accountId) : 0))
     }
     const total = days.size

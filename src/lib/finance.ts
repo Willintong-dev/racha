@@ -66,7 +66,7 @@ export { sumItems }
 export function spentOn(txs: Transaction[], date: string, toMain: ToMain = identity, exclude?: Set<string>) {
   let s = 0
   for (const t of txs)
-    if (t.type === 'gasto' && t.date === date && !(t.categoryId && exclude?.has(t.categoryId))) s += toMain(t.amount, t.accountId)
+    if (t.type === 'gasto' && !t.oneOff && t.date === date && !(t.categoryId && exclude?.has(t.categoryId))) s += toMain(t.amount, t.accountId)
   return s
 }
 
@@ -74,7 +74,7 @@ export function spentOn(txs: Transaction[], date: string, toMain: ToMain = ident
 export function variableByDay(txs: Transaction[], toMain: ToMain = identity, exclude?: Set<string>) {
   const byDay = new Map<string, number>()
   for (const t of txs) {
-    if (t.type !== 'gasto' || (t.categoryId && exclude?.has(t.categoryId))) continue
+    if (t.type !== 'gasto' || t.oneOff || (t.categoryId && exclude?.has(t.categoryId))) continue
     byDay.set(t.date, (byDay.get(t.date) ?? 0) + toMain(t.amount, t.accountId))
   }
   return byDay
@@ -204,6 +204,8 @@ export interface MonthBalance {
   variableSpent: number
   /** Gastos del mes en categorías de gastos fijos */
   fixedSpent: number
+  /** Pagos únicos del periodo (no cuentan en el día a día) */
+  oneOffSpent: number
   /** Pagos a deudas hechos este mes */
   debtPaid: number
   /** Ingresos registrados este mes */
@@ -256,6 +258,7 @@ export function monthBalance(p: {
   const fixedCats = fixedCategories(profile.fixedExpenses)
   let variableSpent = 0
   let spentToday = 0
+  let oneOffSpent = 0
   let fixedSpent = 0
   let debtPaid = 0
   let incomeReceived = 0
@@ -263,7 +266,8 @@ export function monthBalance(p: {
     if (t.date < period.start || t.date > today) continue
     const v = toMain(t.amount, t.accountId)
     if (t.type === 'gasto') {
-      if (t.categoryId && fixedCats.has(t.categoryId)) fixedSpent += v
+      if (t.oneOff) oneOffSpent += v
+      else if (t.categoryId && fixedCats.has(t.categoryId)) fixedSpent += v
       else {
         variableSpent += v
         if (t.date === today) spentToday += v
@@ -287,6 +291,7 @@ export function monthBalance(p: {
     budget,
     variableSpent,
     fixedSpent,
+    oneOffSpent,
     debtPaid,
     incomeReceived,
     remaining,
@@ -361,7 +366,7 @@ export function categoryBudgets(items: MonthlyItem[] | undefined, txs: Transacti
   if (!list.length) return []
   const spentBy = new Map<string, number>()
   for (const t of txs) {
-    if (t.type !== 'gasto' || !t.categoryId || t.date < period.start || t.date > period.end) continue
+    if (t.type !== 'gasto' || t.oneOff || !t.categoryId || t.date < period.start || t.date > period.end) continue
     spentBy.set(t.categoryId, (spentBy.get(t.categoryId) ?? 0) + toMain(t.amount, t.accountId))
   }
   return list.map((item) => {

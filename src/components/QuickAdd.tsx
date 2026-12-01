@@ -84,6 +84,7 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
   )
   const [date, setDate] = useState(e?.date ?? todayStr())
   const [note, setNote] = useState(e?.note ?? '')
+  const [oneOff, setOneOff] = useState(!!e?.oneOff)
   const [showAccounts, setShowAccounts] = useState(false)
   const [showNote, setShowNote] = useState(!!e?.note)
   const [saving, setSaving] = useState(false)
@@ -148,7 +149,9 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
       // Un movimiento que llegó por SMS sigue marcado como automático aunque se edite
       source: e?.source,
       bankBalance: e?.bankBalance,
+      oneOff: mode === 'gasto' && oneOff ? true : undefined,
     }
+    if (!tx.oneOff) delete tx.oneOff
     if (tx.source === undefined) delete tx.source
     if (tx.bankBalance === undefined) delete tx.bankBalance
     await saveTransaction(tx, !e)
@@ -298,7 +301,15 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
         <Chip active={showNote} onClick={() => setShowNote((s) => !s)} color="#2a2a42">
           ✏️ Nota
         </Chip>
+        {mode === 'gasto' && (
+          <Chip active={oneOff} onClick={() => setOneOff((s) => !s)} color="#2a2a42">
+            1️⃣ Pago único
+          </Chip>
+        )}
       </div>
+      {mode === 'gasto' && oneOff && (
+        <p className="-mt-1 text-center text-xs font-bold text-muted">1️⃣ Pago único: baja el saldo de tu cuenta, pero no cuenta en tu día a día ni en tus presupuestos.</p>
+      )}
 
       <AnimatePresence>
         {!isTransfer && showAccounts && (

@@ -137,6 +137,12 @@ ok(b.status === 'verde' && b.remaining === 0, 'gastar exactamente el presupuesto
   ok(m.daysInMonth === 30 && m.day === 7 && m.daysLeft === 24, `día ${m.day} de ${m.daysInMonth}, quedan ${m.daysLeft}`)
   ok(near(m.variableSpent, 120) && near(m.remaining, 810), 'cuenta lo gastado desde el 25 nov')
   ok(m.todayLimit === Math.floor(830 / 24) && near(m.spentToday, 20), `límite de hoy ${m.todayLimit} (sin contar lo de hoy)`)
+
+  // Pago único: baja la cuenta pero no cuenta en el día a día ni en el límite
+  const once = [tx('gasto', 100, '2026-11-28'), tx('gasto', 4000, '2026-11-30', { oneOff: true })]
+  const mo = monthBalance({ profile: P, debts: [], txs: once, toMain, convert, today: '2026-12-01' })!
+  ok(near(mo.variableSpent, 100) && near(mo.oneOffSpent, 4000) && mo.status !== 'rojo', `pago único aparte (${mo.variableSpent} / único ${mo.oneOffSpent}, ${mo.status})`)
+  ok(lim(once, '2026-12-01') === lim([tx('gasto', 100, '2026-11-28')], '2026-12-01'), 'el pago único no baja el límite diario')
 }
 
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')

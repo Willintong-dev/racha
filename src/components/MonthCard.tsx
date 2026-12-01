@@ -136,6 +136,11 @@ export function MonthCard() {
               <HowLine label={`− Gastado desde el ${shortDate(b.period.start)}`} value={money(b.variableSpent)} />
               <div className="my-1 h-px bg-line" />
               <HowLine label={over ? '= Te pasaste por' : '= Te queda'} value={money(Math.abs(b.remaining))} strong />
+              {b.oneOffSpent > 0 && (
+                <p className="mt-2 text-muted">
+                  1️⃣ Pagos únicos este periodo: <b className="text-ink">{money(b.oneOffSpent)}</b> (salieron de tu cuenta, pero no cuentan aquí).
+                </p>
+              )}
               <p className="mt-2 text-muted">
                 No cuenta lo que gastas en tus categorías de gastos fijos
                 {b.fixedSpent > 0 ? ` (llevas ${money(b.fixedSpent)})` : ''}

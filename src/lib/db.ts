@@ -47,6 +47,11 @@ export interface Transaction {
   source?: 'sms'
   /** Saldo que reportó el banco en ese SMS (en la moneda de la cuenta), para avisar si Racha no cuadra */
   bankBalance?: number
+  /**
+   * Pago único (un gasto que no se repite, p. ej. un cheque extra de este mes): baja el saldo de la cuenta pero NO cuenta
+   * en "Este mes", el límite diario ni los presupuestos.
+   */
+  oneOff?: boolean
   /** Movimiento de SMS que el usuario ya revisó (confirmó o editó) */
   reviewed?: boolean
   /**

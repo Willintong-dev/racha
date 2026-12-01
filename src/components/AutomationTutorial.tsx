@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 /**
@@ -159,10 +159,12 @@ export function AutomationTutorial({ currency }: { currency: string }) {
         </div>
       </div>
 
-      <p className="mb-3 min-h-[2.75rem] text-center text-[15px] leading-snug">{step.title}</p>
+      {/* Alto fijo (3 líneas): al cambiar de paso el texto no empuja la imagen */}
+      <p className="mb-3 flex min-h-[4.2rem] items-center justify-center text-center text-[15px] leading-snug">{step.title}</p>
 
+      {/* Alto fijo para la captura: mientras una sale y entra la otra, la sección no se encoge y la página no salta */}
       <motion.div
-        className="touch-pan-y"
+        className="relative mx-auto h-[522px] w-[240px] touch-pan-y"
         drag="x"
         dragConstraints={{ left: 0, right: 0 }}
         dragElastic={0.25}
@@ -171,18 +173,16 @@ export function AutomationTutorial({ currency }: { currency: string }) {
           else if (info.offset.x > 50) go(i - 1)
         }}
       >
-        <AnimatePresence mode="wait" custom={dir} initial={false}>
-          <motion.div
-            key={i}
-            initial={{ opacity: 0, x: 24 * dir }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -24 * dir }}
-            transition={{ duration: 0.16 }}
-            className="relative mx-auto w-[240px] overflow-hidden rounded-[22px] border border-white/10 bg-black shadow-xl"
-          >
-            <Shot step={step} />
-          </motion.div>
-        </AnimatePresence>
+        {/* Solo animación de entrada: con salida (AnimatePresence "wait") la imagen se trababa al tocar rápido */}
+        <motion.div
+          key={i}
+          initial={{ opacity: 0, x: 24 * dir }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.18 }}
+          className="absolute inset-x-0 top-0 overflow-hidden rounded-[22px] border border-white/10 bg-black shadow-xl"
+        >
+          <Shot step={step} />
+        </motion.div>
       </motion.div>
 
       {/* Precarga la siguiente captura para que no parpadee */}

@@ -13,6 +13,7 @@ import { TxRow } from '../components/TxRow'
 import { useQuickAdd } from '../components/QuickAdd'
 import { StreakSheet } from '../components/StreakSheet'
 import { MonthCard } from '../components/MonthCard'
+import { SavingsAskCard } from '../components/SavingsCard'
 import { BudgetsCard } from '../components/BudgetsCard'
 import { OthersCard } from '../components/OthersCard'
 import { CloseDayCard } from '../components/CloseDay'
@@ -83,6 +84,9 @@ export function Home() {
           <ChevronRight className="text-muted" />
         </motion.button>
       )}
+
+      {/* ¿Apartas tu ahorro este periodo? (solo mientras no lo decidas) */}
+      <SavingsAskCard />
 
       {/* Balance del mes: presupuesto del día a día vs lo gastado */}
       <MonthCard />

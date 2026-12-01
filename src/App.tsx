@@ -24,6 +24,7 @@ import { Wardrobe } from './screens/Wardrobe'
 import { Achievements } from './screens/Achievements'
 import { Ranking } from './screens/Ranking'
 import { SmsCapture } from './screens/SmsCapture'
+import { Savings } from './screens/Savings'
 import { GameEngine } from './components/GameEngine'
 import { StreakLost } from './components/StreakLost'
 import { FEATURES } from './lib/features'
@@ -97,6 +98,7 @@ function Root() {
         <Route path="movimientos" element={<Movements />} />
         <Route path="cuentas" element={<Accounts />} />
         <Route path="cuentas/:id" element={<AccountDetail />} />
+        <Route path="ahorro" element={<Savings />} />
         {FEATURES.debts ? (
           <>
             <Route path="deudas" element={<Debts />} />

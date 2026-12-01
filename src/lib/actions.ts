@@ -6,6 +6,7 @@ import {
   type Debt,
   type MonthlyItem,
   type Profile,
+  type SavingsEntry,
   type Transaction,
 } from './db'
 import { legacyAnchor, paidInMonth, withBalance, withBalances } from './debts'
@@ -21,7 +22,7 @@ import {
   xpMultiplier,
 } from './streak'
 import { celebrate } from './celebrate'
-import { categoryBudgets, fixedCategories, isBudgetItem, levelFromXp, makeLimitOf, makeToMain, payPeriod, rateOf, spentOn, sumItems, variableByDay } from './finance'
+import { categoryBudgets, fixedCategories, isBudgetItem, levelFromXp, makeLimitOf, makeToMain, payPeriod, rateOf, savingsDecisionId, spentOn, sumItems, variableByDay } from './finance'
 import { money, todayStr, uid } from './format'
 import { ACCOUNT_TYPES } from './catalog'
 import { addTemplate, buildTemplate } from '../../supabase/functions/_shared/smsTemplate'
@@ -417,7 +418,7 @@ export async function setRate(userId: string, code: string, rate: number | undef
 
 /**
  * Cambia la moneda principal y re-expresa en la nueva moneda todo lo que el perfil guarda en ella:
- * tasas, ingreso, límite diario, cuotas declaradas, gastos fijos y el pago extra del plan de deudas.
+ * tasas, ingreso, límite diario, cuotas declaradas, gastos fijos, el pago extra del plan de deudas y el bolsillo de ahorro.
  */
 export async function changeMainCurrency(userId: string, next: string) {
   await editProfile(userId, (p) => {
@@ -439,7 +440,32 @@ export async function changeMainCurrency(userId: string, next: string) {
     if (p.debtItems) patch.debtItems = convItems(p.debtItems)
     if (p.fixedExpenses) patch.fixedExpenses = convItems(p.fixedExpenses)
     if (p.debtPlan) patch.debtPlan = { ...p.debtPlan, extra: round2(p.debtPlan.extra / r) }
+    if (p.savings) patch.savings = p.savings.map((e) => ({ ...e, amount: round2(e.amount / r) }))
     return { patch, result: true }
+  })
+}
+
+/**
+ * Decide cuánto apartas en el periodo de pago que empieza en `period.start` (0 = "este mes no").
+ * Reemplaza la decisión anterior de ese periodo. El dinero no se mueve: solo se separa en el bolsillo.
+ */
+export async function decideSaving(userId: string, period: { start: string; end: string }, amount: number) {
+  await editProfile(userId, (p) => {
+    const id = savingsDecisionId(period.start)
+    const entry: SavingsEntry = { id, kind: 'periodo', date: period.start, end: period.end, amount: Math.max(0, round2(amount)), createdAt: Date.now() }
+    const prev = p.savings ?? []
+    const savings = prev.some((e) => e.id === id) ? prev.map((e) => (e.id === id ? entry : e)) : [...prev, entry]
+    return { patch: { savings }, result: true }
+  })
+}
+
+/** "Usar ahorro": baja el bolsillo y queda en el historial. No crea un gasto (el dinero ya estaba en tus cuentas). */
+export async function withdrawSaving(userId: string, amount: number, note?: string) {
+  if (!(amount > 0)) return
+  await editProfile(userId, (p) => {
+    const entry: SavingsEntry = { id: uid(), kind: 'retiro', date: todayStr(), amount: round2(amount), createdAt: Date.now() }
+    if (note?.trim()) entry.note = note.trim()
+    return { patch: { savings: [...(p.savings ?? []), entry] }, result: true }
   })
 }
 

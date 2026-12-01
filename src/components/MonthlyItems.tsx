@@ -32,6 +32,7 @@ export function MonthlyItems({
   categories,
   impact,
   budgetToggle,
+  stickyBg = 'bg-card',
 }: {
   items: MonthlyItem[]
   onChange: (items: MonthlyItem[]) => void
@@ -48,6 +49,8 @@ export function MonthlyItems({
   impact?: ImpactBase & { noun: string }
   /** Gastos fijos: cada uno con categoría se marca como pago fijo o como presupuesto (Racha muestra cuánto queda) */
   budgetToggle?: boolean
+  /** Fondo de la barra Cancelar/Agregar fija abajo (igual al contenedor para que no se vea transparente) */
+  stickyBg?: 'bg-card' | 'bg-bg'
 }) {
   const [editing, setEditing] = useState<Editing | null>(null)
   const total = sumItems(items)
@@ -110,6 +113,14 @@ export function MonthlyItems({
               aria-label="Nombre"
               className="min-w-0 flex-1 bg-transparent py-3 text-lg font-extrabold"
             />
+            <button
+              type="button"
+              onClick={() => setEditing(null)}
+              aria-label="Cancelar y elegir otro"
+              className="-mr-1 flex shrink-0 items-center gap-1 rounded-xl bg-card px-2.5 py-2 text-xs font-bold text-muted"
+            >
+              <X size={14} strokeWidth={3} /> Cambiar
+            </button>
           </div>
           <AnimatePresence initial={false}>
             {editing.picking && (
@@ -143,7 +154,7 @@ export function MonthlyItems({
           </p>
           {impact && <ImpactLine impact={impact} before={total} after={total - (items.find((i) => i.id === editing.id)?.amount ?? 0) + parseAmount(editing.amount)} />}
           <NumPad value={editing.amount} onChange={(amount) => setEditing({ ...editing, amount })} />
-          <div className="grid grid-cols-[auto_1fr] gap-2">
+          <div className={`sticky bottom-0 z-10 -mx-1 grid grid-cols-[auto_1fr] gap-2 px-1 pt-2 pb-[calc(env(safe-area-inset-bottom)+8px)] ${stickyBg}`}>
             <button type="button" onClick={() => setEditing(null)} className="rounded-2xl bg-card2 px-5 font-bold text-muted">
               Cancelar
             </button>

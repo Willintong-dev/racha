@@ -12,6 +12,7 @@ import { MonthlyItems } from '../components/MonthlyItems'
 import { CURRENCY_LIST, currencySymbol, formatTyping, getMainCurrency, money, parseAmount, setMainCurrency } from '../lib/format'
 import { Avatar, BigButton, NumPad } from '../components/ui'
 import { CurrencyPicker } from '../components/currency'
+import { ChevronLeft } from 'lucide-react'
 
 const TOTAL = 7
 
@@ -53,6 +54,7 @@ export function Onboarding() {
   const fixedN = sumItems(fixedItems)
   const suggested = suggestedDailyLimit(incomeN, debtsN, savingsPct, fixedN)
   const next = () => setStep((s) => s + 1)
+  const back = () => setStep((s) => Math.max(0, s - 1))
 
   const finish = async (dailyLimit?: number) => {
     if (busy) return
@@ -91,6 +93,11 @@ export function Onboarding() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-md flex-col px-6 pt-[calc(env(safe-area-inset-top)+20px)] pb-[calc(env(safe-area-inset-bottom)+20px)]">
       <div className="flex items-center gap-3">
+        {step > 0 && (
+          <button type="button" onClick={back} disabled={busy} aria-label="Volver al paso anterior" className="-ml-2 flex items-center text-sm font-bold text-muted">
+            <ChevronLeft size={20} strokeWidth={2.5} /> Atrás
+          </button>
+        )}
         <div className="flex flex-1 gap-1.5">
           {Array.from({ length: TOTAL }).map((_, i) => (
             <motion.div key={i} className="h-1.5 flex-1 rounded-full" animate={{ background: i <= step ? '#8b5cf6' : '#2a2a42' }} />
@@ -214,6 +221,7 @@ export function Onboarding() {
                     onChange={setDebtItems}
                     presets={DEBT_PRESETS}
                     question="¿Cuánto pagas cada mes de"
+                    stickyBg="bg-bg"
                     impact={incomeN ? { income: incomeN, savingsPct, other: fixedN, noun: 'esta cuota' } : undefined}
                     hint="Toca cada deuda y escribe el valor de su cuota mensual en dinero (no el número de cuotas)."
                   />
@@ -234,6 +242,7 @@ export function Onboarding() {
                 onChange={setFixedItems}
                 presets={FIXED_PRESETS}
                 question="¿Cuánto pagas al mes de"
+                stickyBg="bg-bg"
                 impact={incomeN ? { income: incomeN, savingsPct, other: debtsN, noun: 'este gasto' } : undefined}
                 categories={{ existing: newCats, onCreate: (c) => setNewCats((l) => [...l, c]) }}
                 hint="Puedes renombrarlos: toca “Netflix, Spotify…” y escribe “Netflix”. Si un pago no aparece, usa “Otro” y ponle nombre e ícono."
@@ -253,6 +262,7 @@ export function Onboarding() {
                 {savingsPct}%
               </motion.p>
               {incomeN && <p className="text-center font-bold text-muted">{money((incomeN * savingsPct) / 100)} al mes</p>}
+              {savingsPct > 0 && <p className="mt-2 text-center text-xs text-muted">Cada mes te preguntamos si lo apartas. Si un mes no puedes, tu límite diario sube.</p>}
               <input
                 type="range"
                 min={0}

@@ -1,4 +1,4 @@
-import type { Account, Debt, MonthlyItem, Profile, Transaction } from './db'
+import type { Account, Debt, MonthlyItem, Profile, SavingsEntry, Transaction } from './db'
 import { parseDate, todayStr } from './format'
 
 /** Convierte un monto de una cuenta a la moneda principal. Devuelve 0 si falta la tasa. */
@@ -95,30 +95,75 @@ export function rollingLimit(budget: number, byDay: Map<string, number>, payday:
   return Math.max(0, Math.floor((budget - before) / (daysBetween(date, p.end) + 1)))
 }
 
-/** Lo libre para el día a día en un periodo: ingreso − gastos fijos − cuotas − ahorro (undefined sin ingreso). */
-export function dayToDayBudget(
-  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct'>,
-  debts: Debt[],
-  convert: (amount: number, code: string) => number,
-) {
-  const income = profile.monthlyIncome
-  if (!income) return undefined
-  return income - sumItems(profile.fixedExpenses) - monthlyDebtTotal(profile, debts, convert) - (income * (profile.savingsPct ?? 0)) / 100
+// ---------------------------------------------------------------------------
+// Ahorro: decisión por periodo y bolsillo (virtual)
+// ---------------------------------------------------------------------------
+
+/** id de la decisión de ahorro de un periodo (una por periodo, ver SavingsEntry) */
+export const savingsDecisionId = (periodStart: string) => `p:${periodStart}`
+
+/** Lo que decidiste apartar en el periodo que empieza en `periodStart` (undefined = aún no decides) */
+export function savingsDecision(savings: SavingsEntry[] | undefined, periodStart: string) {
+  return savings?.find((e) => e.kind === 'periodo' && e.date === periodStart)
+}
+
+/** El ahorro "de siempre": savingsPct × ingreso */
+export const pctSaving = (profile: Pick<Profile, 'monthlyIncome' | 'savingsPct'>) => ((profile.monthlyIncome ?? 0) * (profile.savingsPct ?? 0)) / 100
+
+/**
+ * Ahorro que se reserva en un periodo: lo que decidiste ese periodo o, mientras no decides, el savingsPct
+ * completo (conservador). Sin `periodStart` (planes "de un mes cualquiera"): el savingsPct.
+ */
+export function plannedSaving(profile: Pick<Profile, 'monthlyIncome' | 'savingsPct' | 'savings'>, periodStart?: string) {
+  const d = periodStart ? savingsDecision(profile.savings, periodStart) : undefined
+  return { amount: d ? d.amount : pctSaving(profile), decided: !!d }
+}
+
+/** Texto de la línea "− Ahorro" del desglose */
+export function savingLabel(profile: Pick<Profile, 'monthlyIncome' | 'savingsPct'>, saving: { amount: number; decided: boolean }) {
+  if (saving.decided && saving.amount === 0) return '− Ahorro (este mes no)'
+  if (saving.decided && Math.abs(saving.amount - pctSaving(profile)) > 0.005) return '− Ahorro (este mes)'
+  return `− Ahorro (${profile.savingsPct ?? 0}%)`
+}
+
+/** Lo que hay en el bolsillo de ahorro: lo apartado en cada periodo − lo usado. Moneda principal. */
+export function savingsBalance(savings: SavingsEntry[] | undefined) {
+  let s = 0
+  for (const e of savings ?? []) s += e.kind === 'periodo' ? e.amount : -e.amount
+  return Math.round(s * 100) / 100
 }
 
 /**
- * Límite de cada día. Con ingreso mensual: el límite que se ajusta solo (ver rollingLimit). Sin ingreso: el límite
- * diario fijo del perfil. undefined = no hay límite.
+ * Lo libre para el día a día en un periodo: ingreso − gastos fijos − cuotas − ahorro (undefined sin ingreso).
+ * El ahorro es el decidido para el periodo que empieza en `periodStart` (ver plannedSaving).
+ */
+export function dayToDayBudget(
+  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct' | 'savings'>,
+  debts: Debt[],
+  convert: (amount: number, code: string) => number,
+  periodStart?: string,
+) {
+  const income = profile.monthlyIncome
+  if (!income) return undefined
+  return income - sumItems(profile.fixedExpenses) - monthlyDebtTotal(profile, debts, convert) - plannedSaving(profile, periodStart).amount
+}
+
+/**
+ * Límite de cada día. Con ingreso mensual: el límite que se ajusta solo (ver rollingLimit), con el ahorro decidido
+ * en el periodo de esa fecha. Sin ingreso: el límite diario fijo del perfil. undefined = no hay límite.
  */
 export function makeLimitOf(p: {
-  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct' | 'payday' | 'dailyLimit'>
+  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct' | 'savings' | 'payday' | 'dailyLimit'>
   debts: Debt[]
   byDay: Map<string, number>
   convert: (amount: number, code: string) => number
 }): (date: string) => number | undefined {
-  const budget = dayToDayBudget(p.profile, p.debts, p.convert)
-  if (budget === undefined) return () => p.profile.dailyLimit || undefined
-  return (date) => rollingLimit(budget, p.byDay, p.profile.payday, date)
+  const base = dayToDayBudget({ ...p.profile, savingsPct: 0, savings: undefined }, p.debts, p.convert)
+  if (base === undefined) return () => p.profile.dailyLimit || undefined
+  return (date) => {
+    const start = payPeriod(p.profile.payday, date).start
+    return rollingLimit(base - plannedSaving(p.profile, start).amount, p.byDay, p.profile.payday, date)
+  }
 }
 
 /**
@@ -196,8 +241,10 @@ export interface MonthBalance {
   fixed: number
   /** Cuotas de deudas presupuestadas */
   debts: number
-  /** Ahorro (savingsPct del ingreso) */
+  /** Ahorro del periodo: lo que decidiste apartar o, sin decisión, savingsPct del ingreso */
   saving: number
+  /** true = ya decidiste cuánto apartar en este periodo */
+  savingDecided: boolean
   /** Para el día a día este mes = ingreso − fijos − cuotas − ahorro (misma base que el límite sugerido) */
   budget: number
   /** Gastos del mes sin las categorías de gastos fijos */
@@ -238,7 +285,7 @@ export interface MonthBalance {
  * Devuelve undefined si no hay ingreso mensual.
  */
 export function monthBalance(p: {
-  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct' | 'payday'>
+  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'debtItems' | 'monthlyDebtPayments' | 'savingsPct' | 'savings' | 'payday'>
   debts: Debt[]
   txs: Transaction[]
   toMain: ToMain
@@ -251,10 +298,11 @@ export function monthBalance(p: {
   const today = p.today ?? todayStr()
   const fixed = sumItems(profile.fixedExpenses)
   const debts = monthlyDebtTotal(profile, p.debts, p.convert)
-  const saving = (income * (profile.savingsPct ?? 0)) / 100
+  const period = payPeriod(profile.payday, today)
+  const planned = plannedSaving(profile, period.start)
+  const saving = planned.amount
   const budget = income - fixed - debts - saving
 
-  const period = payPeriod(profile.payday, today)
   const fixedCats = fixedCategories(profile.fixedExpenses)
   let variableSpent = 0
   let spentToday = 0
@@ -288,6 +336,7 @@ export function monthBalance(p: {
     fixed,
     debts,
     saving,
+    savingDecided: planned.decided,
     budget,
     variableSpent,
     fixedSpent,

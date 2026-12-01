@@ -10,7 +10,7 @@
  * - `xp` y `freezes` son contadores: base + lo que sumó cada lado. Un logro desbloqueado en LOS DOS lados
  *   (sin estar en la base) solo da su XP una vez. Sin base: el mayor de los dos (nunca se suma dos veces).
  * - `achievements`: unión, con la fecha más temprana. `frozenDays` y `checkIns`: unión ordenada sin repetidos.
- * - `customCategories`, `fixedExpenses`, `debtItems`: por id. Lo agregado en cualquier lado se queda; lo
+ * - `customCategories`, `fixedExpenses`, `debtItems`, `savings`: por id. Lo agregado en cualquier lado se queda; lo
  *   borrado en un lado (estaba en la base y el otro no lo tocó) se borra; editado en los dos → gana local.
  * - `rates`: por moneda, con la misma regla.
  * - Cualquier otro campo: si solo cambió un lado se toma ese; si cambiaron los dos, gana local.
@@ -34,7 +34,7 @@ export function stable(v: unknown): string {
 const eq = (a: unknown, b: unknown) => stable(a) === stable(b)
 
 /** Campos expresados en la moneda principal: viajan juntos cuando las monedas no coinciden. */
-export const MONEY_FIELDS = ['currency', 'rates', 'monthlyIncome', 'fixedExpenses', 'debtItems', 'monthlyDebtPayments', 'dailyLimit', 'debtPlan'] as const
+export const MONEY_FIELDS = ['currency', 'rates', 'monthlyIncome', 'fixedExpenses', 'debtItems', 'monthlyDebtPayments', 'dailyLimit', 'debtPlan', 'savings'] as const
 
 type Obj = Record<string, unknown>
 
@@ -101,7 +101,7 @@ export function mergeProfile(base: Profile | undefined, local: Profile, remote: 
   const out: Obj = {}
 
   // Campos genéricos (todo lo que no tiene regla propia)
-  const special = new Set(['userId', 'xp', 'freezes', 'achievements', 'frozenDays', 'checkIns', 'customCategories', 'fixedExpenses', 'debtItems', 'rates'])
+  const special = new Set(['userId', 'xp', 'freezes', 'achievements', 'frozenDays', 'checkIns', 'customCategories', 'fixedExpenses', 'debtItems', 'rates', 'savings'])
   const keys = new Set([...Object.keys(b), ...Object.keys(l), ...Object.keys(r)])
   for (const k of keys) if (!special.has(k)) out[k] = pick(b[k], l[k], r[k], hasBase)
 
@@ -140,6 +140,7 @@ export function mergeProfile(base: Profile | undefined, local: Profile, remote: 
     out.fixedExpenses = mergeById(base?.fixedExpenses, local.fixedExpenses, remote.fixedExpenses)
     out.debtItems = mergeById(base?.debtItems, local.debtItems, remote.debtItems)
     out.rates = mergeMap(base?.rates, local.rates, remote.rates)
+    out.savings = mergeById(base?.savings, local.savings, remote.savings)
     // monthlyDebtPayments es la suma de debtItems: si la lista mezclada no es la de ningún lado, se recalcula
     const items = out.debtItems as MonthlyItem[] | undefined
     if (items && !eq(items, local.debtItems) && !eq(items, remote.debtItems)) out.monthlyDebtPayments = sumItems(items)

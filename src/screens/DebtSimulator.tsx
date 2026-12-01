@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useData } from '../lib/data'
 import { db, type DebtStrategy } from '../lib/db'
 import { attackOrder, durationLabel, monthsFromNow, recommendExtra, simulate, toSimDebts } from '../lib/debts'
-import { sumItems } from '../lib/finance'
+import { payPeriod, plannedSaving, savingLabel, sumItems } from '../lib/finance'
 import { celebrate } from '../lib/celebrate'
 import { money } from '../lib/format'
 import { BigButton, Empty, Page } from '../components/ui'
@@ -24,6 +24,8 @@ export function DebtSimulator() {
   const noRate = active.filter((d) => !d.annualRate)
 
   const totalPayment = sim.reduce((s, d) => s + d.payment, 0)
+  // Ahorro de este periodo: lo que decidiste apartar (o el % mientras no decides)
+  const saving = plannedSaving(profile, payPeriod(profile.payday).start)
   // Recomendación: lo que sobra del presupuesto mensual (las cuotas del onboarding aún sin completar también cuentan)
   const rec = useMemo(
     () =>
@@ -32,9 +34,10 @@ export function DebtSimulator() {
         debtsMonthly: totalPayment + sumItems(profile.debtItems),
         fixed: sumItems(profile.fixedExpenses),
         savingsPct: profile.savingsPct,
+        saving: saving.amount,
         dailyLimit: profile.dailyLimit,
       }),
-    [profile, totalPayment],
+    [profile, totalPayment, saving.amount],
   )
   const [strategy, setStrategy] = useState<DebtStrategy>(profile.debtPlan?.strategy ?? 'avalancha')
   const [extra, setExtra] = useState(profile.debtPlan?.extra ?? rec?.amount ?? 0)
@@ -136,7 +139,7 @@ export function DebtSimulator() {
                     <HowLine label="Ingreso mensual" value={money(profile.monthlyIncome ?? 0)} />
                     <HowLine label="− Cuotas de deudas" value={money(totalPayment + sumItems(profile.debtItems))} />
                     <HowLine label="− Gastos fijos" value={money(sumItems(profile.fixedExpenses))} />
-                    <HowLine label={`− Ahorro (${profile.savingsPct ?? 0}%)`} value={money(rec.saving)} />
+                    <HowLine label={savingLabel(profile, saving)} value={money(rec.saving)} />
                     <HowLine
                       label={rec.basis === 'limite' ? `− Día a día (${money(profile.dailyLimit ?? 0)} × 30)` : '− Día a día (80% de lo libre)'}
                       value={money(rec.dayToDay)}

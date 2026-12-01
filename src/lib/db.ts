@@ -82,6 +82,26 @@ export interface MonthlyItem {
   budget?: boolean
 }
 
+/**
+ * Movimiento del bolsillo de ahorro. Viaja con el perfil (lista por id, ver merge.ts).
+ * - periodo: lo que decidiste apartar en un periodo de pago (0 = "este mes no"). id = `p:<inicio del periodo>`,
+ *   así dos teléfonos que deciden el mismo periodo no duplican el ahorro.
+ * - retiro: "Usar ahorro". No crea un gasto: solo baja el bolsillo.
+ */
+export interface SavingsEntry {
+  id: string
+  kind: 'periodo' | 'retiro'
+  /** periodo: inicio del periodo de pago (YYYY-MM-DD). retiro: fecha del retiro. */
+  date: string
+  /** periodo: fin del periodo (para el historial) */
+  end?: string
+  /** En moneda principal, siempre ≥ 0 */
+  amount: number
+  /** retiro: motivo */
+  note?: string
+  createdAt: number
+}
+
 /** Categoría creada por el usuario (mismo formato que las del catálogo) */
 export interface CustomCategory {
   id: string
@@ -108,6 +128,11 @@ export interface Profile {
   debtItems?: MonthlyItem[]
   fixedExpenses?: MonthlyItem[]
   savingsPct?: number
+  /**
+   * Bolsillo de ahorro (virtual: el dinero sigue en tus cuentas). Una decisión por periodo de pago
+   * ("¿apartas tu ahorro?") y los retiros ("Usar ahorro"). Montos en moneda principal. Ver savings en finance.ts.
+   */
+  savings?: SavingsEntry[]
   dailyLimit?: number
   /** Plan elegido en el simulador de deudas */
   debtPlan?: { strategy: DebtStrategy; extra: number }

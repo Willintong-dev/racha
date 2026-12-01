@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth'
 import { db, type CustomCategory, type MonthlyItem, type Profile as ProfileT } from '../lib/db'
 import { DEBT_PRESETS, FIXED_PRESETS } from '../lib/catalog'
 import { VISIBLE_ACHIEVEMENTS, FREEZE_MAX, freezesOf, isUnlocked, WARDROBE } from '../lib/game'
-import { monthlyDebtTotal, suggestedDailyLimit, sumItems } from '../lib/finance'
+import { monthlyDebtTotal, savingsBalance, suggestedDailyLimit, sumItems } from '../lib/finance'
 import { currencyInfo, currencySymbol, formatTyping, money, parseAmount, todayStr } from '../lib/format'
 import { celebrate } from '../lib/celebrate'
 import { changeMainCurrency, saveCustomCategory, setRate } from '../lib/actions'
@@ -179,6 +179,7 @@ export function Profile() {
       <h2 className="mt-8 mb-2 text-lg font-extrabold">Ajustes</h2>
       <div className="overflow-hidden rounded-3xl bg-card">
         <Row label="💼 Ingreso mensual" value={profile.monthlyIncome ? money(profile.monthlyIncome) : 'Sin definir'} onClick={() => setIncomeOpen(true)} />
+        <Row label="🐷 Ahorro" value={`${profile.savingsPct ?? 0}% · ${money(savingsBalance(profile.savings))} ahorrado`} onClick={() => navigate('/ahorro')} />
         <Row
           label="Límite diario"
           value={autoLimit !== undefined ? `Automático · hoy ${money(autoLimit)}` : profile.dailyLimit ? money(profile.dailyLimit) : 'Sin definir'}

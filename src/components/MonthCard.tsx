@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useData } from '../lib/data'
-import { monthBalance, type MonthStatus } from '../lib/finance'
+import { monthBalance, savingLabel, type MonthStatus } from '../lib/finance'
 import { money, parseDate, todayStr } from '../lib/format'
 import { AnimatedMoney } from './ui'
 
@@ -130,7 +130,7 @@ export function MonthCard() {
               <HowLine label="Ingreso mensual" value={money(b.income)} />
               <HowLine label="− Gastos fijos" value={money(b.fixed)} />
               <HowLine label="− Cuotas de deudas" value={money(b.debts)} />
-              <HowLine label={`− Ahorro (${profile.savingsPct ?? 0}%)`} value={money(b.saving)} />
+              <HowLine label={savingLabel(profile, { amount: b.saving, decided: b.savingDecided })} value={money(b.saving)} />
               <div className="my-1 h-px bg-line" />
               <HowLine label="= Para el día a día" value={money(b.budget)} strong />
               <HowLine label={`− Gastado desde el ${shortDate(b.period.start)}`} value={money(b.variableSpent)} />

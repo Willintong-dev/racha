@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useDragControls } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
-import { Plus } from 'lucide-react'
+import { ChevronRight, Plus } from 'lucide-react'
 import { useData } from '../lib/data'
 import type { Account } from '../lib/db'
 import { accountTypeOf } from '../lib/catalog'
 import { currencyInfo, money } from '../lib/format'
+import { savingsBalance } from '../lib/finance'
 import { AnimatedMoney, Page } from '../components/ui'
 import { useQuickAdd } from '../components/QuickAdd'
 import { NewAccountSheet } from '../components/NewAccountSheet'
 
 export function Accounts() {
-  const { accounts, balances, toMain, main, missing, debts: allDebts, convert } = useData()
+  const { accounts, balances, toMain, main, missing, debts: allDebts, convert, profile } = useData()
+  const navigate = useNavigate()
   const quickAdd = useQuickAdd()
   const [newOpen, setNewOpen] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
@@ -19,7 +21,10 @@ export function Accounts() {
 
   const active = accounts.filter((a) => !a.archived).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.createdAt - b.createdAt)
   const archived = accounts.filter((a) => a.archived)
-  const available = active.reduce((s, a) => s + toMain(balances.get(a.id) ?? 0, a.id), 0)
+  const total = active.reduce((s, a) => s + toMain(balances.get(a.id) ?? 0, a.id), 0)
+  // Bolsillo de ahorro (virtual): sigue en tus cuentas, pero no es para el día a día
+  const saved = savingsBalance(profile.savings)
+  const available = total - saved
   // Patrimonio neto = lo que tienes − lo que debes (en moneda principal)
   const debts = allDebts.reduce((s, d) => s + convert(d.balance, d.currency), 0)
 
@@ -34,9 +39,31 @@ export function Accounts() {
         </div>
         <div className="rounded-3xl bg-card p-4">
           <p className="text-xs font-bold text-muted uppercase">Patrimonio neto</p>
-          <AnimatedMoney value={available - debts} className="mt-1 block text-xl font-black tabular-nums" />
+          <AnimatedMoney value={total - debts} className="mt-1 block text-xl font-black tabular-nums" />
         </div>
       </div>
+      <motion.button
+        type="button"
+        whileTap={{ scale: 0.98 }}
+        onClick={() => navigate('/ahorro')}
+        className="mt-3 flex w-full items-center gap-3 rounded-3xl bg-card p-4 text-left"
+      >
+        <span className="grid flex-1 grid-cols-3 gap-2 tabular-nums">
+          <span>
+            <span className="block text-[11px] font-bold text-muted uppercase">Disponible</span>
+            <span className="block font-black">{money(available)}</span>
+          </span>
+          <span>
+            <span className="block text-[11px] font-bold text-muted uppercase">🐷 Ahorrado</span>
+            <span className="block font-black text-good">{money(saved)}</span>
+          </span>
+          <span>
+            <span className="block text-[11px] font-bold text-muted uppercase">Total</span>
+            <span className="block font-black">{money(total)}</span>
+          </span>
+        </span>
+        <ChevronRight size={18} className="shrink-0 text-muted" />
+      </motion.button>
       <p className="mt-2 text-center text-xs text-muted">
         Totales en {main}
         {missing.length > 0 && <span className="font-bold text-warn"> · sin tasa para {missing.join(', ')} (no se suman)</span>}

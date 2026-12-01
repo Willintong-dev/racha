@@ -280,10 +280,12 @@ export function recommendExtra(p: {
   debtsMonthly: number
   fixed: number
   savingsPct?: number
+  /** Ahorro decidido para este periodo (ver plannedSaving). Si falta: savingsPct del ingreso. */
+  saving?: number
   dailyLimit?: number
 }): ExtraRecommendation | undefined {
   if (!p.income) return undefined
-  const saving = (p.income * (p.savingsPct ?? 0)) / 100
+  const saving = p.saving ?? (p.income * (p.savingsPct ?? 0)) / 100
   const free = p.income - p.debtsMonthly - p.fixed - saving
   if (p.dailyLimit) {
     const dayToDay = p.dailyLimit * 30

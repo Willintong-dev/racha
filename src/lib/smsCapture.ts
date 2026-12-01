@@ -3,6 +3,8 @@
  * El SMS lo manda el atajo de iOS a la Edge Function `ingest-sms`; la app solo crea el código (token)
  * personal, muestra su estado y guarda la configuración en el perfil (actions.saveSmsSettings).
  */
+import { Capacitor } from '@capacitor/core'
+import { Preferences } from '@capacitor/preferences'
 import { supabase, supabaseUrl } from './supabase'
 
 export { parseBankSms, type ParsedSms } from '../../supabase/functions/_shared/smsParser'
@@ -45,4 +47,39 @@ export async function createSmsToken(): Promise<string> {
 export async function revokeSmsToken(): Promise<void> {
   const { error } = await client().rpc('revoke_sms_token')
   if (error) throw new Error(error.message)
+  await saveNativeSmsToken(null)
+}
+
+// ---------------------------------------------------------------------------
+// App nativa de iOS: la acción de Atajos "Registrar SMS en Racha" (ios/App/App/RachaIntents.swift)
+// lee el código y la dirección de UserDefaults. Capacitor Preferences los guarda ahí como
+// "CapacitorStorage.sms.token" y "CapacitorStorage.sms.endpoint".
+// ---------------------------------------------------------------------------
+
+/** true = la app corre como app nativa de iOS (no en Safari ni como app web instalada) */
+export const isNativeIOS = Capacitor.getPlatform() === 'ios'
+
+/** Guarda (o borra, con null) el código en el iPhone para la acción de Atajos. En la web no hace nada. */
+export async function saveNativeSmsToken(token: string | null) {
+  if (!isNativeIOS) return
+  if (token) {
+    await Preferences.set({ key: 'sms.token', value: token })
+    await Preferences.set({ key: 'sms.endpoint', value: SMS_ENDPOINT })
+  } else {
+    await Preferences.remove({ key: 'sms.token' })
+    await Preferences.remove({ key: 'sms.endpoint' })
+  }
+}
+
+/** ¿Este iPhone ya tiene el código guardado para la acción de Atajos? */
+export async function hasNativeSmsToken() {
+  if (!isNativeIOS) return false
+  const { value } = await Preferences.get({ key: 'sms.token' })
+  return !!value
+}
+
+/** Crea un código nuevo y lo deja guardado en el iPhone (el anterior deja de funcionar). */
+export async function connectThisIPhone() {
+  const token = await createSmsToken()
+  await saveNativeSmsToken(token)
 }

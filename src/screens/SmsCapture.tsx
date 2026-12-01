@@ -7,8 +7,11 @@ import { saveSmsSettings } from '../lib/actions'
 import { celebrate } from '../lib/celebrate'
 import { money } from '../lib/format'
 import {
+  connectThisIPhone,
   createSmsToken,
   getSmsTokenStatus,
+  hasNativeSmsToken,
+  isNativeIOS,
   parseBankSms,
   revokeSmsToken,
   SHORTCUT_URL,
@@ -60,6 +63,33 @@ export function SmsCapture() {
     }
   }
 
+  // --- App nativa: el código se guarda solo en el iPhone (no hay que copiar nada) ---
+  const [nativeReady, setNativeReady] = useState<boolean | undefined>(isNativeIOS ? undefined : false)
+  useEffect(() => {
+    if (isNativeIOS) void hasNativeSmsToken().then(setNativeReady)
+  }, [])
+  const connect = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await connectThisIPhone()
+      setNativeReady(true)
+      setStatus({ createdAt: new Date().toISOString(), lastUsedAt: null })
+      setStatusError('')
+      if (sms.enabled !== true) await saveSmsSettings(userId, { enabled: true })
+      celebrate.emit({ kind: 'info', text: '📩 Este iPhone quedó conectado. Falta el último paso: la automatización' })
+    } catch (e) {
+      celebrate.emit({ kind: 'warn', text: `No se pudo conectar: ${(e as Error).message}` })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const toggle = async (on: boolean) => {
+    await saveSmsSettings(userId, { enabled: on })
+    // En el iPhone nativo, encender es todo lo que hace falta para el código
+    if (on && isNativeIOS && !nativeReady) await connect()
+  }
+
   const revoke = async () => {
     if (busy || !confirm('¿Desactivar el código? El atajo dejará de registrar SMS hasta que generes uno nuevo.')) return
     setBusy(true)
@@ -67,6 +97,7 @@ export function SmsCapture() {
       await revokeSmsToken()
       setToken('')
       setStatus(null)
+      setNativeReady(false)
     } catch (e) {
       celebrate.emit({ kind: 'warn', text: `No se pudo desactivar: ${(e as Error).message}` })
     } finally {
@@ -134,10 +165,34 @@ export function SmsCapture() {
           type="checkbox"
           className="h-6 w-6 accent-[var(--color-accent)]"
           checked={enabled}
-          onChange={(e) => void saveSmsSettings(userId, { enabled: e.target.checked })}
+          onChange={(e) => void toggle(e.target.checked)}
+          disabled={busy}
         />
       </label>
 
+      {isNativeIOS ? (
+        <Section n={1} title="Conectar este iPhone" sub="Racha guarda tu código personal en este iPhone. No tienes que copiar ni pegar nada.">
+          {nativeReady === undefined ? (
+            <p className="text-sm text-muted">Revisando…</p>
+          ) : nativeReady ? (
+            <p className="text-sm">
+              ✅ Este iPhone está conectado
+              <span className="block text-xs text-muted">
+                {status?.lastUsedAt ? `Último SMS recibido: ${new Date(status.lastUsedAt).toLocaleString()}` : 'Todavía no ha llegado ningún SMS.'}
+              </span>
+            </p>
+          ) : (
+            <BigButton onClick={connect} disabled={busy}>
+              {busy ? 'Conectando…' : 'Conectar este iPhone'}
+            </BigButton>
+          )}
+          {nativeReady && (
+            <button type="button" onClick={revoke} disabled={busy} className="mt-2 py-2 text-sm font-bold text-bad disabled:opacity-40">
+              Desconectar
+            </button>
+          )}
+        </Section>
+      ) : (
       <Section n={1} title="Tu código personal" sub="Es la llave del atajo: con él, el servidor sabe que el SMS es tuyo. No lo compartas.">
         {token ? (
           <div className="rounded-2xl border border-accent/40 bg-accent/10 p-3">
@@ -168,6 +223,7 @@ export function SmsCapture() {
         </div>
         {(status || token) && !token && <p className="mt-1 text-xs text-muted">Si generas uno nuevo, tendrás que pegarlo otra vez en el atajo.</p>}
       </Section>
+      )}
 
       <Section
         n={2}
@@ -259,6 +315,11 @@ export function SmsCapture() {
         )}
       </Section>
 
+      {isNativeIOS ? (
+        <Section n={5} title="Último paso: la automatización" sub="iOS no deja que ninguna app la cree sola. Son 5 toques y se hace una sola vez.">
+          <NativeAutomationGuide currency={primary?.currency ?? profile.currency} />
+        </Section>
+      ) : (
       <Section n={5} title="Instala el atajo en tu iPhone" sub="Solo se hace una vez.">
         {SHORTCUT_URL ? (
           <>
@@ -272,6 +333,7 @@ export function SmsCapture() {
         )}
         <AutomationGuide />
       </Section>
+      )}
     </Page>
   )
 }
@@ -377,6 +439,41 @@ function ShortcutGuide() {
           En los ajustes del atajo (ⓘ) activa <b>Recibir entrada de: Texto</b> (o «Cualquiera»).
         </li>
       </Steps>
+    </div>
+  )
+}
+
+/**
+ * App nativa: no hay atajo que armar. La acción "Registrar SMS en Racha" ya viene con la app
+ * (ios/App/App/RachaIntents.swift); solo falta la automatización, que iOS obliga a crear a mano.
+ * Se filtra por la moneda (todo SMS de compra la menciona) en vez del remitente: no hay que saber el número del banco.
+ */
+function NativeAutomationGuide({ currency }: { currency: string }) {
+  return (
+    <div className="rounded-2xl bg-card2 p-4">
+      <Steps>
+        <li>
+          Abre <b>Atajos</b> → pestaña <b>Automatización</b> → <b>+</b> → <b>Mensaje</b>.
+        </li>
+        <li>
+          En <b>El mensaje contiene</b> escribe <code className="rounded bg-card px-1.5 font-bold">{currency}</code>. Deja el remitente vacío.
+        </li>
+        <li>
+          Marca <b>Ejecutar inmediatamente</b> y toca <b>Siguiente</b>.
+        </li>
+        <li>
+          Busca <b>Racha</b> y elige <b>Registrar SMS en Racha</b>.
+        </li>
+        <li>
+          Toca <b>Mensaje</b> dentro de la acción, elige <b>Entrada del atajo</b> y toca <b>Listo</b>.
+        </li>
+      </Steps>
+      <a href="shortcuts://" className="grad mt-4 block rounded-2xl py-3.5 text-center font-extrabold text-white">
+        Abrir Atajos
+      </a>
+      <p className="mt-3 text-xs text-muted">
+        Mensajes que digan {currency} pero no sean del banco se ignoran solos: Racha solo registra los que tienen el formato de tu banco.
+      </p>
     </div>
   )
 }

@@ -12,6 +12,7 @@
   "dependencies": {
     "@capacitor/core": "^7.6.11",
     "@capacitor/ios": "^7.6.11",
+    "@capacitor/preferences": "^7.0.4",
     "@supabase/supabase-js": "^2.118.0",
     "canvas-confetti": "^1.9.3",
     "dexie": "^4.0.11",

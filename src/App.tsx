@@ -29,6 +29,7 @@ import { StreakLost } from './components/StreakLost'
 import { FEATURES } from './lib/features'
 import { DebtsComingSoon } from './screens/ComingSoon'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { OpenReviewFromNotification } from './lib/openReview'
 
 function AppLayout() {
   const location = useLocation()
@@ -53,6 +54,7 @@ function AppLayout() {
         <TabBar />
         <GameEngine />
         <StreakLost />
+        <OpenReviewFromNotification />
       </QuickAddProvider>
     </DataProvider>
   )

@@ -456,6 +456,10 @@ function NativeAutomationGuide({ currency }: { currency: string }) {
       <p className="mt-3 text-xs text-muted">
         Mensajes que digan {currency} pero no sean del banco se ignoran solos: Racha solo registra los que tienen el formato de tu banco.
       </p>
+      <p className="mt-2 text-xs text-muted">
+        🔔 Racha te avisa con su propia notificación: «✓ Registrado» o «🕓 SMS por revisar» (tócala y se abre la revisión). Permite las
+        notificaciones de Racha y, en la automatización, desactiva <b>Notify When Run</b> para no ver doble aviso.
+      </p>
     </>
   )
 }

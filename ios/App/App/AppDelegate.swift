@@ -1,14 +1,31 @@
 import UIKit
 import Capacitor
+import UserNotifications
 
 @UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
+class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // Notificaciones propias de Racha (resultado de cada SMS): se pide permiso la primera vez que abres la app
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         return true
+    }
+
+    /// Con Racha abierta, la notificación también se muestra
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    /// Tocar "SMS por revisar": deja la marca que lee la web (src/lib/openReview.ts) para abrir la revisión en Inicio
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if (response.notification.request.content.userInfo["open"] as? String) == "review" {
+            UserDefaults.standard.set("1", forKey: "CapacitorStorage.racha.openReview")
+        }
+        completionHandler()
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useData } from '../lib/data'
 import { money } from '../lib/format'
+import { onOpenReview, takeOpenReview } from '../lib/openReview'
 import { checkIn, discardPendingSms, markReviewed } from '../lib/actions'
 import { Flame } from './Flame'
 import { useQuickAdd } from './QuickAdd'
@@ -20,6 +21,11 @@ export function CloseDayCard() {
   const quickAdd = useQuickAdd()
   const [busy, setBusy] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  // Tocaste la notificación "SMS por revisar" (app de iPhone): abre la revisión
+  useEffect(() => {
+    if (takeOpenReview()) setReviewOpen(true)
+    return onOpenReview(() => setReviewOpen(true))
+  }, [])
   const since = Date.now() - REVIEW_WINDOW_MS
   // Primero los de bancos nuevos ("por revisar": no cuentan hasta confirmarlos), luego los automáticos sin revisar
   const pending = [...pendingSms, ...txs.filter((t) => t.source === 'sms' && !t.reviewed && t.createdAt >= since)]

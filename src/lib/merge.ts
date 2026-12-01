@@ -9,7 +9,7 @@
  * Reglas:
  * - `xp` y `freezes` son contadores: base + lo que sumó cada lado. Un logro desbloqueado en LOS DOS lados
  *   (sin estar en la base) solo da su XP una vez. Sin base: el mayor de los dos (nunca se suma dos veces).
- * - `achievements`: unión, con la fecha más temprana. `frozenDays`: unión ordenada sin repetidos.
+ * - `achievements`: unión, con la fecha más temprana. `frozenDays` y `checkIns`: unión ordenada sin repetidos.
  * - `customCategories`, `fixedExpenses`, `debtItems`: por id. Lo agregado en cualquier lado se queda; lo
  *   borrado en un lado (estaba en la base y el otro no lo tocó) se borra; editado en los dos → gana local.
  * - `rates`: por moneda, con la misma regla.
@@ -101,7 +101,7 @@ export function mergeProfile(base: Profile | undefined, local: Profile, remote: 
   const out: Obj = {}
 
   // Campos genéricos (todo lo que no tiene regla propia)
-  const special = new Set(['userId', 'xp', 'freezes', 'achievements', 'frozenDays', 'customCategories', 'fixedExpenses', 'debtItems', 'rates'])
+  const special = new Set(['userId', 'xp', 'freezes', 'achievements', 'frozenDays', 'checkIns', 'customCategories', 'fixedExpenses', 'debtItems', 'rates'])
   const keys = new Set([...Object.keys(b), ...Object.keys(l), ...Object.keys(r)])
   for (const k of keys) if (!special.has(k)) out[k] = pick(b[k], l[k], r[k], hasBase)
 
@@ -130,6 +130,8 @@ export function mergeProfile(base: Profile | undefined, local: Profile, remote: 
 
   // Días salvados: unión
   if (local.frozenDays || remote.frozenDays) out.frozenDays = [...new Set([...(local.frozenDays ?? []), ...(remote.frozenDays ?? [])])].sort()
+  // Días cerrados (racha): unión. Un lado sin migrar (undefined) no borra nada del otro.
+  if (local.checkIns || remote.checkIns) out.checkIns = [...new Set([...(local.checkIns ?? []), ...(remote.checkIns ?? [])])].sort()
 
   out.customCategories = mergeById(base?.customCategories, local.customCategories, remote.customCategories)
 

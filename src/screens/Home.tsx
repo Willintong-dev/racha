@@ -13,6 +13,9 @@ import { TxRow } from '../components/TxRow'
 import { useQuickAdd } from '../components/QuickAdd'
 import { StreakSheet } from '../components/StreakSheet'
 import { MonthCard } from '../components/MonthCard'
+import { CloseDayCard } from '../components/CloseDay'
+import { Flame, TIERS } from '../components/Flame'
+import { flameTier } from '../lib/streak'
 
 export function Home() {
   const { profile, accounts, txs, balances, toMain, fixedCats } = useData()
@@ -20,7 +23,7 @@ export function Home() {
   const quickAdd = useQuickAdd()
   const [streakOpen, setStreakOpen] = useState(false)
 
-  const { streak, level: lvl } = useData()
+  const { streak, look, level: lvl } = useData()
   const spentToday = spentOn(txs, todayStr(), toMain, fixedCats)
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches'
@@ -29,7 +32,7 @@ export function Home() {
     <Page>
       {/* Cabecera: avatar, nivel, XP y racha */}
       <div className="flex items-center gap-3">
-        <Avatar index={profile.avatar} size={52} look={profile.wardrobe} onClick={() => navigate('/perfil')} />
+        <Avatar index={profile.avatar} size={52} look={look} onClick={() => navigate('/perfil')} />
         <button type="button" onClick={() => navigate('/perfil')} className="min-w-0 flex-1 text-left">
           <p className="truncate text-sm text-muted">
             {greeting}, <b className="text-ink">{profile.name}</b>
@@ -44,19 +47,15 @@ export function Home() {
           whileTap={{ scale: 0.9 }}
           onClick={() => setStreakOpen(true)}
           className={`flex items-center gap-1 rounded-full px-3 py-2 font-black ${
-            streak.current > 0 ? 'bg-orange-500/20 text-orange-300' : 'bg-card2 text-muted'
+            streak.todayDone ? `${TIERS[flameTier(streak.current)].chip} ${TIERS[flameTier(streak.current)].text}` : 'bg-card2 text-muted'
           }`}
         >
-          <motion.span
-            animate={streak.todayDone ? { scale: [1, 1.25, 1] } : {}}
-            transition={{ repeat: Infinity, duration: 1.5 }}
-            className={streak.current > 0 ? '' : 'grayscale'}
-          >
-            🔥
-          </motion.span>
+          <Flame days={streak.current} lit={streak.todayDone} size={20} />
           {streak.current}
         </motion.button>
       </div>
+
+      <CloseDayCard />
 
       <BalanceCarousel accounts={accounts.filter((a) => !a.archived)} balances={balances} />
 

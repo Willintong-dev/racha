@@ -1,6 +1,7 @@
 import type { Account, Debt, Profile, Transaction, Wardrobe } from './db'
 import type { ToMain } from './finance'
 import { addDays, todayStr } from './format'
+import { FREEZE_MAX } from './streak'
 
 // ---------------------------------------------------------------------------
 // Logros
@@ -51,7 +52,11 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: 'primer_paso', emoji: '🪙', name: 'Primer paso', hint: 'Registra tu primer movimiento', xp: 25, progress: (c) => count(c.txs.length, 1) },
   { id: 'racha_3', emoji: '📅', name: 'Constante', hint: 'Logra una racha de 3 días', xp: 25, progress: (c) => count(c.streak.best, 3) },
   { id: 'racha_7', emoji: '🔥', name: 'Semana en llamas', hint: 'Logra una racha de 7 días', xp: 75, progress: (c) => count(c.streak.best, 7) },
+  { id: 'racha_14', emoji: '🗓️', name: 'Dos semanas', hint: 'Logra una racha de 14 días', xp: 150, progress: (c) => count(c.streak.best, 14) },
   { id: 'racha_30', emoji: '🌋', name: 'Imparable', hint: 'Logra una racha de 30 días', xp: 300, progress: (c) => count(c.streak.best, 30) },
+  { id: 'racha_50', emoji: '💥', name: 'Medio centenar', hint: 'Logra una racha de 50 días', xp: 500, progress: (c) => count(c.streak.best, 50) },
+  { id: 'racha_100', emoji: '💯', name: 'Centenario', hint: 'Logra una racha de 100 días', xp: 1000, progress: (c) => count(c.streak.best, 100) },
+  { id: 'racha_365', emoji: '☄️', name: 'Un año en llamas', hint: 'Logra una racha de 365 días', xp: 3000, progress: (c) => count(c.streak.best, 365) },
   { id: 'mov_100', emoji: '📒', name: 'Contador nato', hint: 'Registra 100 movimientos', xp: 100, progress: (c) => count(c.txs.filter((t) => t.type !== 'ajuste').length, 100) },
   { id: 'cuentas_2', emoji: '💳', name: 'Organizado', hint: 'Ten 2 cuentas o más', xp: 25, progress: (c) => count(c.accounts.filter((a) => !a.archived).length, 2) },
   {
@@ -97,7 +102,8 @@ export interface WardrobeItem {
   emoji?: string
   /** Fondo: degradado CSS. Marco: color(es) del anillo */
   style?: string
-  unlock: { level: number } | { achievement: string }
+  /** streak = solo mientras tengas una racha ACTIVA de al menos n días: si se apaga, se guarda hasta que la recuperes */
+  unlock: { level: number } | { achievement: string } | { streak: number }
 }
 
 export const WARDROBE: WardrobeItem[] = [
@@ -121,7 +127,9 @@ export const WARDROBE: WardrobeItem[] = [
   // Marcos
   { id: 'frame_none', slot: 'frame', name: 'Simple', unlock: { level: 1 } },
   { id: 'frame_plata', slot: 'frame', name: 'Plata', style: '#cbd5e1', unlock: { level: 3 } },
-  { id: 'frame_fuego', slot: 'frame', name: 'Fuego', style: '#f97316,#facc15,#ef4444', unlock: { achievement: 'racha_7' } },
+  { id: 'frame_fuego', slot: 'frame', name: 'Fuego', style: '#f97316,#facc15,#ef4444', unlock: { streak: 7 } },
+  { id: 'frame_fuego_azul', slot: 'frame', name: 'Fuego azul', style: '#38bdf8,#6366f1,#22d3ee', unlock: { streak: 30 } },
+  { id: 'frame_fuego_morado', slot: 'frame', name: 'Fuego morado', style: '#a855f7,#ec4899,#7c3aed', unlock: { streak: 100 } },
   { id: 'frame_oro', slot: 'frame', name: 'Oro', style: '#facc15', unlock: { level: 6 } },
   { id: 'frame_arcoiris', slot: 'frame', name: 'Arcoíris', style: '#ef4444,#f97316,#facc15,#22c55e,#3b82f6,#a855f7', unlock: { level: 9 } },
   { id: 'frame_diamante', slot: 'frame', name: 'Diamante', style: '#67e8f9,#a5b4fc,#f0abfc', unlock: { achievement: 'nivel_10' } },
@@ -132,7 +140,8 @@ export const WARDROBE: WardrobeItem[] = [
   { id: 'pet_gato', slot: 'pet', name: 'Gatito', emoji: '🐱', unlock: { level: 5 } },
   { id: 'pet_buho', slot: 'pet', name: 'Búho sabio', emoji: '🦉', unlock: { achievement: 'plan' } },
   { id: 'pet_paloma', slot: 'pet', name: 'Paloma', emoji: '🕊️', unlock: { achievement: 'deuda_1' } },
-  { id: 'pet_dragon', slot: 'pet', name: 'Dragón', emoji: '🐉', unlock: { achievement: 'racha_30' } },
+  { id: 'pet_dragon', slot: 'pet', name: 'Dragón', emoji: '🐉', unlock: { streak: 30 } },
+  { id: 'pet_fenix', slot: 'pet', name: 'Fénix', emoji: '🐦‍🔥', unlock: { streak: 100 } },
 ]
 
 export const itemById = (id?: string) => WARDROBE.find((w) => w.id === id)
@@ -154,13 +163,29 @@ export function cleanWardrobe(w: unknown): Wardrobe | undefined {
   return out
 }
 
-export function isUnlocked(item: WardrobeItem, level: number, achievements?: Record<string, number>) {
-  return 'level' in item.unlock ? level >= item.unlock.level : !!achievements?.[item.unlock.achievement]
+/** `streak` = racha ACTUAL: los premios de racha solo valen mientras siga viva */
+export function isUnlocked(item: WardrobeItem, level: number, achievements?: Record<string, number>, streak = 0) {
+  const u = item.unlock
+  if ('level' in u) return level >= u.level
+  if ('streak' in u) return streak >= u.streak
+  return !!achievements?.[u.achievement]
 }
 
 export function unlockLabel(item: WardrobeItem) {
-  if ('level' in item.unlock) return `Nivel ${item.unlock.level}`
-  return `Logro: ${achievementById(item.unlock.achievement)?.name ?? item.unlock.achievement}`
+  const u = item.unlock
+  if ('level' in u) return `Nivel ${u.level}`
+  if ('streak' in u) return `Racha activa de ${u.streak} días`
+  return `Logro: ${achievementById(u.achievement)?.name ?? u.achievement}`
+}
+
+/** Lo que de verdad lleva puesto el avatar: un premio de racha se quita solo si la racha se apagó. */
+export function activeLook(look: Wardrobe | undefined, level: number, achievements?: Record<string, number>, streak = 0): Wardrobe {
+  const out: Wardrobe = {}
+  for (const slot of SLOTS) {
+    const item = itemById(look?.[slot])
+    if (item && isUnlocked(item, level, achievements, streak)) out[slot] = item.id
+  }
+  return out
 }
 
 /** Ítems que se desbloquean exactamente al llegar a un nivel (para anunciarlos al subir). */
@@ -170,8 +195,9 @@ export const itemsForLevel = (level: number) => WARDROBE.filter((w) => 'level' i
 // Congeladores de racha
 // ---------------------------------------------------------------------------
 
-export const FREEZE_MAX = 3
-export const freezesOf = (p: Profile) => p.freezes ?? 1
+export { FREEZE_MAX }
+/** Antes el tope era 3: quien tenga 3 guardados se queda con el tope nuevo */
+export const freezesOf = (p: Profile) => Math.min(FREEZE_MAX, p.freezes ?? 1)
 
 /**
  * Si ayer (y quizá antes) no cumpliste, pero venías con racha, decide qué días salvar con congeladores.

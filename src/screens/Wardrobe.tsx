@@ -22,14 +22,14 @@ const TABS: { id: Tab; label: string }[] = [
 const NONE: Record<Slot, string> = { bg: 'bg_base', hat: 'hat_none', frame: 'frame_none', pet: 'pet_none' }
 
 export function Wardrobe() {
-  const { profile, userId, level } = useData()
+  const { profile, userId, level, streak, look: wearing } = useData()
   const navigate = useNavigate()
   const [tab, setTab] = useState<Tab>('base')
   const look = profile.wardrobe ?? {}
-  const unlockedCount = WARDROBE.filter((w) => isUnlocked(w, level.level, profile.achievements)).length
+  const unlockedCount = WARDROBE.filter((w) => isUnlocked(w, level.level, profile.achievements, streak.current)).length
 
   const equip = async (item: WardrobeItem) => {
-    if (!isUnlocked(item, level.level, profile.achievements)) {
+    if (!isUnlocked(item, level.level, profile.achievements, streak.current)) {
       celebrate.emit({ kind: 'info', text: `🔒 Se desbloquea con ${unlockLabel(item)}` })
       return
     }
@@ -46,17 +46,17 @@ export function Wardrobe() {
 
       <div className="flex flex-col items-center">
         <motion.div
-          key={JSON.stringify(look) + profile.avatar}
+          key={JSON.stringify(wearing) + profile.avatar}
           initial={{ scale: 0.85, rotate: -4 }}
           animate={{ scale: 1, rotate: 0 }}
           transition={{ type: 'spring', damping: 9, stiffness: 180 }}
           className="py-6"
         >
-          <Avatar index={profile.avatar} size={150} look={look} />
+          <Avatar index={profile.avatar} size={150} look={wearing} />
         </motion.div>
         <h1 className="text-2xl font-black">Vestidor</h1>
         <p className="text-sm text-muted">
-          {unlockedCount} de {WARDROBE.length} desbloqueados · sube de nivel y gana logros para más
+          {unlockedCount} de {WARDROBE.length} desbloqueados · sube de nivel, gana logros y mantén tu racha para más
         </p>
       </div>
 
@@ -93,7 +93,7 @@ export function Wardrobe() {
                 />
               ))
             : WARDROBE.filter((w) => w.slot === tab).map((item) => {
-                const unlocked = isUnlocked(item, level.level, profile.achievements)
+                const unlocked = isUnlocked(item, level.level, profile.achievements, streak.current)
                 const selected = (look[item.slot] ?? NONE[item.slot]) === item.id
                 return (
                   <Tile

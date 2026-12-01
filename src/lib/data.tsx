@@ -1,9 +1,11 @@
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Account, type Debt, type Profile, type Transaction } from './db'
+import { db, type Account, type Debt, type Profile, type Transaction, type Wardrobe } from './db'
 import { useAuth } from './auth'
-import { computeBalances, computeStreak, fixedCategories, levelFromXp, makeToMain, missingRates, rateOf, type ToMain } from './finance'
-import { setMainCurrency } from './format'
+import { computeBalances, fixedCategories, levelFromXp, makeToMain, missingRates, overLimitDays, rateOf, type ToMain } from './finance'
+import { computeStreak, type Streak } from './streak'
+import { activeLook } from './game'
+import { setMainCurrency, todayStr } from './format'
 import { withBalances } from './debts'
 import { Splash } from '../screens/Splash'
 
@@ -31,8 +33,12 @@ interface Data {
   missing: string[]
   /** Categorías de gastos fijos (no cuentan contra el límite diario) */
   fixedCats: Set<string>
-  /** Racha calculada una sola vez para toda la app (incluye días salvados con congelador) */
-  streak: ReturnType<typeof computeStreak>
+  /** Racha (días cerrados en la app + días salvados), calculada una sola vez para toda la app */
+  streak: Streak
+  /** Días en que te pasaste del límite diario (el calendario de la racha los pinta en rojo) */
+  overDays: Set<string>
+  /** Lo que de verdad lleva puesto tu avatar (los premios de racha se quitan si la racha se apagó) */
+  look: Wardrobe
   level: ReturnType<typeof levelFromXp>
 }
 
@@ -70,19 +76,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const missing = useMemo(() => missingRates(accounts ?? [], main, rates), [accounts, main, rates])
 
   const fixedCats = useMemo(() => fixedCategories(profile?.fixedExpenses), [profile?.fixedExpenses])
-  const frozen = useMemo(() => new Set(profile?.frozenDays ?? []), [profile?.frozenDays])
-  const streak = useMemo(
-    () => computeStreak(txs ?? [], profile?.dailyLimit, toMain, fixedCats, frozen),
-    [txs, profile?.dailyLimit, toMain, fixedCats, frozen],
-  )
+  const today = useToday()
+  const streak = useMemo(() => computeStreak(profile?.checkIns, profile?.frozenDays, today), [profile?.checkIns, profile?.frozenDays, today])
+  const overDays = useMemo(() => overLimitDays(txs ?? [], profile?.dailyLimit, toMain, fixedCats), [txs, profile?.dailyLimit, toMain, fixedCats])
   const level = useMemo(() => levelFromXp(profile?.xp ?? 0), [profile?.xp])
+  const look = useMemo(
+    () => activeLook(profile?.wardrobe, level.level, profile?.achievements, streak.current),
+    [profile?.wardrobe, level.level, profile?.achievements, streak.current],
+  )
   const currencyOf = useCallback((id?: string) => accounts?.find((a) => a.id === id)?.currency ?? main, [accounts, main])
 
   if (!profile || !accounts || !txs || !debts) return <Splash />
   setMainCurrency(main)
 
   return (
-    <Ctx.Provider value={{ userId, profile, accounts, txs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, level }}>
+    <Ctx.Provider value={{ userId, profile, accounts, txs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, overDays, look, level }}>
       {children}
     </Ctx.Provider>
   )
@@ -97,4 +105,19 @@ export function useData() {
 export function useAccountName() {
   const { accounts } = useData()
   return (id?: string) => accounts.find((a) => a.id === id)?.name ?? '—'
+}
+
+/** Fecha de hoy que cambia sola a medianoche y al volver a la app (para que la racha no se quede en ayer) */
+function useToday() {
+  const [today, setToday] = useState(todayStr)
+  useEffect(() => {
+    const tick = () => setToday(todayStr())
+    const id = setInterval(tick, 60_000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [])
+  return today
 }

@@ -1,0 +1,144 @@
+import { useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { useData } from '../lib/data'
+import { checkIn, markReviewed } from '../lib/actions'
+import { Flame } from './Flame'
+import { useQuickAdd } from './QuickAdd'
+import { TxRow } from './TxRow'
+import { Sheet } from './ui'
+
+/** Movimientos de SMS de los últimos días que aún no revisas */
+const REVIEW_WINDOW_MS = 3 * 24 * 3600 * 1000
+
+/**
+ * Tarjeta de Inicio para cerrar el día: mientras no lo cierres, el fuego está apagado y corre el tiempo.
+ * Se cierra revisando los movimientos que llegaron por SMS, registrando algo o con "Hoy no gasté nada".
+ */
+export function CloseDayCard() {
+  const { userId, txs, streak } = useData()
+  const quickAdd = useQuickAdd()
+  const [busy, setBusy] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const since = Date.now() - REVIEW_WINDOW_MS
+  const pending = txs.filter((t) => t.source === 'sms' && !t.reviewed && t.createdAt >= since)
+
+  const run = async (fn: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await fn()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const now = new Date()
+  const hoursLeft = 24 - now.getHours() - (now.getMinutes() > 0 ? 1 : 0)
+  const left = hoursLeft <= 0 ? 'menos de 1 h' : `${hoursLeft} h`
+  const urgent = hoursLeft < 4
+
+  return (
+    <>
+      <AnimatePresence initial={false}>
+        {!streak.todayDone ? (
+          <motion.div
+            key="open"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, height: 0, marginTop: 0 }}
+            className={`mt-4 overflow-hidden rounded-3xl border p-4 ${
+              urgent && streak.current > 0 ? 'border-bad/50 bg-bad/10' : 'border-orange-400/30 bg-gradient-to-r from-orange-500/15 to-pink-500/10'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <Flame days={streak.current} lit={false} size={36} />
+              <div className="min-w-0 flex-1">
+                <p className="font-black">
+                  {streak.current > 0 ? `Tu racha de ${streak.current} ${streak.current === 1 ? 'día' : 'días'} se apaga en ${left}` : 'Enciende tu racha hoy'}
+                </p>
+                <p className="text-sm text-muted">
+                  {pending.length > 0 ? 'Revisa lo que llegó del banco, registra algo o marca que hoy no gastaste.' : 'Registra un movimiento o marca que hoy no gastaste.'}
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {pending.length > 0 && (
+                <button type="button" onClick={() => setReviewOpen(true)} className="grad rounded-xl px-4 py-2 text-sm font-extrabold text-white">
+                  📩 Revisar {pending.length}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => quickAdd()}
+                className={`rounded-xl px-4 py-2 text-sm font-extrabold ${pending.length ? 'bg-card2' : 'grad text-white'}`}
+              >
+                + Registrar
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => run(() => checkIn(userId))}
+                className="rounded-xl bg-card2 px-4 py-2 text-sm font-extrabold disabled:opacity-50"
+              >
+                🙌 Hoy no gasté nada
+              </button>
+            </div>
+          </motion.div>
+        ) : pending.length > 0 ? (
+          <motion.button
+            key="pending"
+            type="button"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, height: 0, marginTop: 0 }}
+            onClick={() => setReviewOpen(true)}
+            className="mt-4 flex w-full items-center gap-3 rounded-3xl bg-card p-3 text-left"
+          >
+            <span className="text-2xl">📩</span>
+            <span className="flex-1 text-sm">
+              <b>
+                {pending.length} {pending.length === 1 ? 'movimiento automático' : 'movimientos automáticos'} por revisar
+              </b>
+              <span className="block text-muted">Confirma la categoría para que Racha aprenda</span>
+            </span>
+          </motion.button>
+        ) : null}
+      </AnimatePresence>
+
+      <Sheet open={reviewOpen && pending.length > 0} onClose={() => setReviewOpen(false)} title="Llegó del banco">
+        <p className="-mt-1 mb-3 text-sm text-muted">Toca uno para cambiar la categoría o el monto. Si todo está bien, confírmalos de una.</p>
+        <div className="overflow-hidden rounded-3xl bg-card2">
+          {pending.map((tx) => (
+            <button
+              key={tx.id}
+              type="button"
+              onClick={() => {
+                setReviewOpen(false)
+                quickAdd({ edit: tx })
+              }}
+              className="block w-full border-b border-white/5 text-left last:border-0"
+            >
+              <TxRow tx={tx} />
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              await markReviewed(
+                userId,
+                pending.map((t) => t.id),
+              )
+              setReviewOpen(false)
+            })
+          }
+          className="grad mt-4 w-full rounded-2xl py-3.5 text-lg font-black text-white disabled:opacity-50"
+        >
+          Todo bien ✓
+        </button>
+      </Sheet>
+    </>
+  )
+}

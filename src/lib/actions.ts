@@ -9,7 +9,17 @@ import {
   type Transaction,
 } from './db'
 import { legacyAnchor, paidInMonth, withBalance } from './debts'
-import { FREEZE_MAX, freezesOf, itemsForLevel, type Achievement } from './game'
+import { freezesOf, itemsForLevel, type Achievement } from './game'
+import {
+  computeStreak,
+  FREEZE_EVERY,
+  FREEZE_MAX,
+  MILESTONES,
+  REPAIR_XP_PER_DAY,
+  seedCheckIns,
+  streakOf,
+  xpMultiplier,
+} from './streak'
 import { celebrate } from './celebrate'
 import { fixedCategories, levelFromXp, makeToMain, rateOf, spentOn, sumItems } from './finance'
 import { money, todayStr, uid } from './format'
@@ -17,7 +27,7 @@ import { ACCOUNT_TYPES } from './catalog'
 
 /** Máximo de movimientos al día que dan XP (evita registrar basura para subir de nivel). */
 const XP_TX_CAP_PER_DAY = 10
-export const XP = { tx: 5, onboarding: 50, newAccount: 10, newDebt: 10, cuota: 50, extra: 100, payoff: 500 }
+export const XP = { tx: 5, dayClosed: 10, onboarding: 50, newAccount: 10, newDebt: 10, cuota: 50, extra: 100, payoff: 500 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
@@ -41,23 +51,105 @@ async function editProfile<R>(
   })
 }
 
+/**
+ * Suma XP. Con racha viva rinde más (×1.5 desde 7 días, ×2 desde 30): el multiplicador se calcula con la
+ * racha guardada en el perfil, dentro de la misma transacción.
+ */
 export async function addXp(userId: string, amount: number, label?: string) {
   const r = await editProfile(userId, (p) => {
+    const mult = amount > 0 ? xpMultiplier(streakOf(p).current) : 1
+    const gained = Math.round(amount * mult)
     const before = levelFromXp(p.xp).level
-    const xp = p.xp + amount
+    const xp = p.xp + gained
     const after = levelFromXp(xp).level
-    const patch: Partial<Profile> = { xp }
-    // Cada nivel nuevo regala un congelador de racha (máximo FREEZE_MAX)
-    if (after > before) patch.freezes = Math.min(FREEZE_MAX, freezesOf(p) + (after - before))
-    return { patch, result: { before, after, gotFreeze: freezesOf(p) < FREEZE_MAX } }
+    return { patch: { xp }, result: { before, after, gained, mult } }
   })
   if (!r) return
-  celebrate.emit({ kind: 'xp', amount, label })
+  celebrate.emit({ kind: 'xp', amount: r.gained, label: r.mult > 1 ? `${label ? label + ' · ' : ''}×${r.mult} 🔥` : label })
   if (r.after > r.before) {
     const items: string[] = []
     for (let l = r.before + 1; l <= r.after; l++) items.push(...itemsForLevel(l).map((i) => i.emoji ?? '🎨'))
-    celebrate.emit({ kind: 'levelup', level: r.after, unlocked: items.length, gotFreeze: r.gotFreeze })
+    celebrate.emit({ kind: 'levelup', level: r.after, unlocked: items.length })
   }
+}
+
+// ---------------------------------------------------------------------------
+// Racha
+// ---------------------------------------------------------------------------
+
+/** Días en que el usuario registró algo a mano antes de existir los check-ins (migración, ver seedCheckIns) */
+async function seedFor(userId: string, includeToday: boolean) {
+  const txs = await db.transactions.where('userId').equals(userId).toArray()
+  return seedCheckIns(txs, todayStr(), includeToday)
+}
+
+/** Primera vez con el sistema nuevo: llena los días cerrados con el historial. No celebra nada. */
+export async function migrateCheckIns(userId: string) {
+  await db.transaction('rw', db.profiles, db.transactions, async () => {
+    const p = await db.profiles.get(userId)
+    if (!p || p.checkIns) return
+    await db.profiles.update(userId, { checkIns: await seedFor(userId, true) })
+  })
+}
+
+/**
+ * Cierra el día de hoy: lo llaman registrar algo a mano, revisar los SMS y "Hoy no gasté nada".
+ * La primera vez del día: enciende el fuego (celebración), +XP y, cada 7 días de racha, un congelador.
+ */
+export async function checkIn(userId: string) {
+  const today = todayStr()
+  const r = await db.transaction('rw', db.profiles, db.transactions, async () => {
+    const p = await db.profiles.get(userId)
+    if (!p) return undefined
+    const base = p.checkIns ?? (await seedFor(userId, false))
+    if (base.includes(today)) return undefined
+    const checkIns = [...base, today].sort()
+    const days = computeStreak(checkIns, p.frozenDays, today).current
+    const patch: Partial<Profile> = { checkIns }
+    const gotFreeze = days % FREEZE_EVERY === 0 && freezesOf(p) < FREEZE_MAX
+    if (gotFreeze) patch.freezes = freezesOf(p) + 1
+    await db.profiles.update(userId, patch)
+    return { days, gotFreeze }
+  })
+  if (!r) return
+  globalThis.navigator?.vibrate?.([15, 60, 30])
+  celebrate.emit({ kind: 'streak', days: r.days, milestone: MILESTONES.includes(r.days), gotFreeze: r.gotFreeze })
+  await addXp(userId, XP.dayClosed, 'Día cerrado')
+}
+
+/**
+ * Repara una racha perdida hace poco: los días que faltaron cuentan como salvados y se paga con XP del
+ * nivel actual (nunca te baja de nivel). 'poor' = no te alcanza el XP.
+ */
+export async function repairStreak(userId: string) {
+  const r = await editProfile<'poor' | { cost: number; days: number }>(userId, (p) => {
+    const lost = streakOf(p).lost
+    if (!lost?.repairable) return undefined
+    const cost = REPAIR_XP_PER_DAY * lost.gap.length
+    if (levelFromXp(p.xp).into < cost) return { patch: {}, result: 'poor' as const }
+    return {
+      patch: { xp: p.xp - cost, frozenDays: [...new Set([...(p.frozenDays ?? []), ...lost.gap])].sort(), streakLossSeen: lost.lastDay },
+      result: { cost, days: lost.days + lost.gap.length },
+    }
+  })
+  if (r && r !== 'poor') {
+    globalThis.navigator?.vibrate?.([10, 40, 20, 40, 30])
+    celebrate.emit({ kind: 'info', text: `🩹 Racha reparada (−${r.cost} XP). Cierra el día de hoy para seguir sumando` })
+  }
+  return r
+}
+
+/** "Empezar de nuevo": no volver a mostrar el aviso de esta racha perdida. */
+export async function dismissStreakLoss(userId: string, lastDay: string) {
+  await editProfile(userId, (p) => (p.streakLossSeen === lastDay ? undefined : { patch: { streakLossSeen: lastDay }, result: true }))
+}
+
+/** Revisar movimientos que llegaron por SMS (quedan confirmados) y cerrar el día. */
+export async function markReviewed(userId: string, ids: string[]) {
+  await db.transaction('rw', db.transactions, async () => {
+    for (const id of ids) await db.transactions.update(id, { reviewed: true })
+  })
+  await checkIn(userId)
 }
 
 /** Desbloquea logros (una sola celebración aunque sean varios) y suma su XP. */
@@ -103,6 +195,8 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
   let prev: Transaction | undefined
   await db.transaction('rw', db.transactions, db.debts, async () => {
     prev = isNew ? undefined : await db.transactions.get(tx.id)
+    // Editar un movimiento que llegó por SMS = ya lo revisaste
+    if (prev?.source === 'sms') tx = { ...tx, reviewed: true }
     await anchorLegacyDebts(tx.userId, [prev?.type === 'pago_deuda' ? prev.debtId : undefined, tx.type === 'pago_deuda' ? tx.debtId : undefined])
     if (isNew && tx.type === 'pago_deuda' && tx.debtId) {
       const raw = await db.debts.get(tx.debtId)
@@ -116,6 +210,9 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
   if (debtBefore && debtBefore.balance > 0 && debtBefore.balance - tx.amount <= 0.005) {
     celebrate.emit({ kind: 'payoff', name: debtBefore.name, emoji: debtBefore.emoji })
   }
+
+  // Usaste la app hoy: el día queda cerrado (antes del XP, así ya rinde con el multiplicador)
+  await checkIn(tx.userId)
 
   if (isNew) {
     const start = new Date()
@@ -437,4 +534,5 @@ export async function adjustBalance(acc: Account, current: number, real: number)
     note: 'Ajuste de saldo',
     createdAt: Date.now(),
   })
+  await checkIn(acc.userId)
 }

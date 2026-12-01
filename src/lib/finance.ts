@@ -1,5 +1,5 @@
 import type { Account, Debt, MonthlyItem, Profile, Transaction } from './db'
-import { addDays, parseDate, todayStr } from './format'
+import { parseDate, todayStr } from './format'
 
 /** Convierte un monto de una cuenta a la moneda principal. Devuelve 0 si falta la tasa. */
 export type ToMain = (amount: number, accountId: string) => number
@@ -71,57 +71,19 @@ export function spentOn(txs: Transaction[], date: string, toMain: ToMain = ident
 }
 
 /**
- * Racha: un día es "bueno" si registraste al menos 1 movimiento
- * y (si tienes límite diario) no te pasaste.
- * Hoy aún no termina: si hoy no has registrado nada, la racha sigue viva desde ayer.
- * Los días salvados con congelador (`frozen`) mantienen la racha y cuentan en ella.
+ * Días en que gastaste más que tu límite diario (sin gastos fijos), en moneda principal.
+ * Ya no rompen la racha: el calendario los pinta en rojo.
  */
-export function computeStreak(
-  txs: Transaction[],
-  dailyLimit?: number,
-  toMain: ToMain = identity,
-  exclude?: Set<string>,
-  frozen: Set<string> = new Set(),
-) {
-  const byDay = new Map<string, { count: number; spent: number }>()
+export function overLimitDays(txs: Transaction[], dailyLimit?: number, toMain: ToMain = identity, exclude?: Set<string>) {
+  const out = new Set<string>()
+  if (!dailyLimit) return out
+  const spent = new Map<string, number>()
   for (const t of txs) {
-    if (t.type === 'ajuste') continue
-    const d = byDay.get(t.date) ?? { count: 0, spent: 0 }
-    d.count++
-    if (t.type === 'gasto' && !(t.categoryId && exclude?.has(t.categoryId))) d.spent += toMain(t.amount, t.accountId)
-    byDay.set(t.date, d)
+    if (t.type !== 'gasto' || (t.categoryId && exclude?.has(t.categoryId))) continue
+    spent.set(t.date, (spent.get(t.date) ?? 0) + toMain(t.amount, t.accountId))
   }
-  const isGood = (day: string) => {
-    const d = byDay.get(day)
-    if (!d || d.count === 0) return false
-    return !dailyLimit || d.spent <= dailyLimit
-  }
-  const goodDays = new Set([...byDay.keys()].filter(isGood))
-  const kept = new Set([...goodDays, ...frozen])
-
-  const today = todayStr()
-  let current = 0
-  let day = today
-  const todayInfo = byDay.get(today)
-  if (todayInfo && !isGood(today)) {
-    current = 0 // hoy te pasaste del límite
-  } else {
-    if (!isGood(today)) day = addDays(today, -1)
-    while (kept.has(day)) {
-      current++
-      day = addDays(day, -1)
-    }
-  }
-
-  let best = 0
-  let run = 0
-  let prev = ''
-  for (const d of [...kept].sort()) {
-    run = prev && addDays(prev, 1) === d ? run + 1 : 1
-    best = Math.max(best, run)
-    prev = d
-  }
-  return { current, best: Math.max(best, current), goodDays, frozenDays: frozen, todayDone: isGood(today), isGood }
+  for (const [d, s] of spent) if (s > dailyLimit) out.add(d)
+  return out
 }
 
 /** Para pasar del nivel L al L+1 se necesitan L × 100 XP. */

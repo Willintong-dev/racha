@@ -46,6 +46,8 @@ export interface Transaction {
   source?: 'sms'
   /** Saldo que reportó el banco en ese SMS (en la moneda de la cuenta), para avisar si Racha no cuadra */
   bankBalance?: number
+  /** Movimiento de SMS que el usuario ya revisó (confirmó o editó) */
+  reviewed?: boolean
 }
 
 /** Pago que se repite cada mes (cuota de deuda o gasto fijo), en moneda principal. */
@@ -93,8 +95,12 @@ export interface Profile {
   wardrobe?: Wardrobe
   /** Congeladores de racha disponibles. undefined = 1 (regalo de bienvenida) */
   freezes?: number
-  /** Días (YYYY-MM-DD) salvados con un congelador */
+  /** Días (YYYY-MM-DD) salvados con un congelador o reparados con XP */
   frozenDays?: string[]
+  /** Días (YYYY-MM-DD) en que cerraste el día en la app: de aquí sale la racha (ver streak.ts). undefined = aún sin migrar */
+  checkIns?: string[]
+  /** Último día de la racha perdida cuyo aviso ya se mostró */
+  streakLossSeen?: string
   /** Categorías creadas por el usuario desde "Otros" (ids `c_…`). Viajan con el perfil a la nube. */
   customCategories?: CustomCategory[]
   /** Registro automático desde los SMS del banco (lo lee la Edge Function ingest-sms) */

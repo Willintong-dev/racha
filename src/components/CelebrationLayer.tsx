@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import confetti from 'canvas-confetti'
 import { celebrate } from '../lib/celebrate'
+import { flameTier } from '../lib/streak'
+import { TIERS } from './Flame'
 
 interface Pill {
   id: number
@@ -17,6 +19,8 @@ interface Big {
   sub?: string
   ms: number
   burst: number
+  /** Filtro CSS para los emojis (color del fuego según la racha) */
+  filter?: string
 }
 
 let nextId = 1
@@ -30,11 +34,28 @@ export function CelebrationLayer() {
   useEffect(
     () =>
       celebrate.on((e) => {
-        if (e.kind === 'levelup' || e.kind === 'payoff' || e.kind === 'achievement') {
+        if (e.kind === 'levelup' || e.kind === 'payoff' || e.kind === 'achievement' || e.kind === 'streak') {
           let item: Big
-          if (e.kind === 'levelup') {
+          if (e.kind === 'streak') {
+            const t = TIERS[flameTier(e.days)]
             const extras = [
+              e.days === 7 ? 'Ahora todo tu XP rinde ×1.5 · marco de fuego' : '',
+              e.days === 30 ? '¡Fuego azul! XP ×2 · dragón y marco azul' : '',
+              e.days === 100 ? '¡Fuego morado! Fénix y marco morado' : '',
               e.gotFreeze ? '+1 🧊 congelador' : '',
+            ].filter(Boolean)
+            item = {
+              id: nextId++,
+              emojis: ['🔥'],
+              kicker: e.milestone ? '¡Hito de racha!' : e.days === 1 ? 'Racha encendida' : 'Día cerrado',
+              title: `${e.days} ${e.days === 1 ? 'día' : 'días'}`,
+              sub: extras.join(' · ') || undefined,
+              ms: e.milestone ? 3600 : 1700,
+              burst: e.milestone ? 220 : 45,
+              filter: `${t.filter} drop-shadow(0 0 18px ${t.glow})`,
+            }
+          } else if (e.kind === 'levelup') {
+            const extras = [
               e.unlocked ? `${e.unlocked} ${e.unlocked === 1 ? 'cosa nueva' : 'cosas nuevas'} en el vestidor` : '',
             ].filter(Boolean)
             item = { id: nextId++, emojis: ['🎉'], kicker: 'Subiste de nivel', title: `Nivel ${e.level}`, sub: extras.join(' · '), ms: 2800, burst: 140 }
@@ -126,6 +147,7 @@ export function CelebrationLayer() {
                     animate={{ y: 0, opacity: 1 }}
                     transition={{ delay: 0.1 + i * 0.12, type: 'spring', damping: 9 }}
                     className={big.emojis.length > 2 ? 'text-5xl' : ''}
+                    style={big.filter ? { filter: big.filter } : undefined}
                   >
                     {e}
                   </motion.span>

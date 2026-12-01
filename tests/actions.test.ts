@@ -9,6 +9,10 @@ import {
   addXp,
   applyFreezes,
   changeMainCurrency,
+  checkIn,
+  dismissStreakLoss,
+  markReviewed,
+  repairStreak,
   deleteCustomCategory,
   removeDebtItem,
   saveCustomCategory,
@@ -17,6 +21,8 @@ import {
 } from '../src/lib/actions'
 import { celebrate, type CelebrateEvent } from '../src/lib/celebrate'
 import type { Achievement } from '../src/lib/game'
+import { addDays, todayStr } from '../src/lib/format'
+import { streakOf } from '../src/lib/streak'
 
 let failures = 0
 const ok = (c: boolean, m: string) => {
@@ -102,10 +108,10 @@ async function main() {
     ok((await get(id)).xp === 100, '20 addXp en paralelo: ninguno se pierde (xp=100)')
   }
   {
-    const id = await newProfile({ freezes: 3 })
+    const id = await newProfile({ freezes: 2 })
     await Promise.all([applyFreezes(id, ['2026-11-09'], 2), applyFreezes(id, ['2026-11-09'], 2)])
     const p = await get(id)
-    ok(p.freezes === 2 && p.frozenDays?.length === 1, `El mismo día salvado dos veces a la vez gasta un solo congelador (freezes=${p.freezes})`)
+    ok(p.freezes === 1 && p.frozenDays?.length === 1, `El mismo día salvado dos veces a la vez gasta un solo congelador (freezes=${p.freezes})`)
     ok(events.filter((e) => e.kind === 'freeze').length === 1, 'Y se celebra una sola vez')
   }
   {
@@ -114,40 +120,97 @@ async function main() {
     ok((await get(id)).frozenDays === undefined && events.length === 0, 'Sin congeladores no se salva nada')
   }
 
-  // --- Subir de nivel regala un congelador ------------------------------------------------
+  // --- Subir de nivel ya no regala congeladores (ahora salen de la racha) ------------------
   {
     const id = await newProfile({ xp: 90, freezes: 0 })
     await addXp(id, 20, 'Prueba')
     const p = await get(id)
-    ok(p.xp === 110 && p.freezes === 1, `Subir a nivel 2 regala un congelador (freezes=${p.freezes})`)
+    ok(p.xp === 110 && p.freezes === 0, `Subir a nivel 2 no regala congelador (freezes=${p.freezes})`)
     const lv = events.find((e) => e.kind === 'levelup')
-    ok(lv?.kind === 'levelup' && lv.level === 2 && lv.gotFreeze === true, 'Se celebra el nivel 2 con congelador')
+    ok(lv?.kind === 'levelup' && lv.level === 2, 'Se celebra el nivel 2')
     ok(events[0]?.kind === 'xp' && events[1]?.kind === 'levelup', 'Orden: primero el XP, luego el nivel')
   }
-  {
-    const id = await newProfile({ xp: 90, freezes: 1 })
-    await Promise.all([addXp(id, 20), applyFreezes(id, ['2026-11-11'], 4)])
-    const p = await get(id)
-    ok(p.xp === 110 && p.freezes === 1, `Subir de nivel mientras se gasta un congelador: 1 + 1 − 1 = 1 (freezes=${p.freezes})`)
-  }
-  {
-    const id = await newProfile({ xp: 90, freezes: 3 })
-    await addXp(id, 20)
-    const lv = events.find((e) => e.kind === 'levelup')
-    ok((await get(id)).freezes === 3 && lv?.kind === 'levelup' && lv.gotFreeze === false, 'Con el máximo de congeladores no se pasa de 3 ni se anuncia regalo')
-  }
-  {
-    const id = await newProfile({ xp: 0 })
-    await addXp(id, 300) // nivel 1 → 3 (100 + 200)
-    const p = await get(id)
-    ok(p.freezes === 3, `Saltar dos niveles regala dos congeladores (1 de bienvenida + 2 = ${p.freezes})`)
-  }
-  {
-    const id = await newProfile({ xp: 5, freezes: 2 })
-    await addXp(id, 5)
-    ok((await get(id)).freezes === 2, 'Sin subir de nivel los congeladores no cambian')
-  }
 
+  // --- Racha: cerrar el día, multiplicador, congeladores, reparar ------------------------
+  const T = todayStr()
+  const ago = (n: number) => addDays(T, -n)
+  const range = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => ago(from - i)) // de `from` días atrás hasta `to`
+  {
+    const id = await newProfile({ xp: 0, checkIns: range(6, 0) }) // 7 días con hoy
+    await addXp(id, 10, 'Prueba')
+    const x = events.find((e) => e.kind === 'xp')
+    ok((await get(id)).xp === 15 && x?.kind === 'xp' && x.amount === 15 && !!x.label?.includes('×1.5'), 'Racha de 7 días: el XP rinde ×1.5 y se anuncia')
+  }
+  {
+    const id = await newProfile({ xp: 0, checkIns: range(29, 0) })
+    await addXp(id, 10)
+    ok((await get(id)).xp === 20, 'Racha de 30 días: ×2')
+  }
+  {
+    const id = await newProfile({ xp: 0, checkIns: range(10, 2) }) // ayer faltó: racha 0
+    await addXp(id, 10)
+    ok((await get(id)).xp === 10, 'Racha apagada: sin multiplicador')
+  }
+  {
+    const id = await newProfile({ xp: 0, checkIns: range(6, 1) }) // 6 días hasta ayer
+    await checkIn(id)
+    const p = await get(id)
+    const s = events.find((e) => e.kind === 'streak')
+    ok(p.checkIns?.at(-1) === T && p.checkIns.length === 7, 'Cerrar el día agrega hoy')
+    ok(s?.kind === 'streak' && s.days === 7 && s.milestone === true && s.gotFreeze === true, 'Día 7: hito y +1 congelador')
+    ok(p.freezes === 2, `Congeladores 1 → 2 (freezes=${p.freezes})`)
+    ok(p.xp === 15, `Día cerrado: 10 XP × 1.5 = ${p.xp}`)
+    events.length = 0
+    await checkIn(id)
+    ok(events.length === 0 && (await get(id)).checkIns?.length === 7, 'Cerrar el día dos veces no repite nada')
+  }
+  {
+    const id = await newProfile({ xp: 0, freezes: 2, checkIns: range(13, 1) })
+    await checkIn(id)
+    const p = await get(id)
+    ok(p.freezes === 2 && events.some((e) => e.kind === 'streak' && e.days === 14 && !e.gotFreeze), 'Día 14 con el tope de congeladores: no pasa de 2')
+  }
+  {
+    // Sin migrar: el historial sale de lo registrado a mano (fecha de creación), no de los SMS
+    const id = await newProfile({ xp: 0 })
+    const mk = (tid: string, created: string, source?: 'sms') => ({
+      id: tid, userId: id, type: 'gasto' as const, amount: 1, accountId: 'a', date: '2020-01-01',
+      createdAt: new Date(created + 'T12:00:00').getTime(), ...(source ? { source } : {}),
+    })
+    await db.transactions.bulkPut([mk(id + 't1', ago(2)), mk(id + 't2', ago(1)), mk(id + 't3', ago(3), 'sms')])
+    await checkIn(id)
+    const p = await get(id)
+    ok(p.checkIns?.join() === [ago(2), ago(1), T].join(), `Migración: días a mano + hoy, sin el SMS (${p.checkIns?.join()})`)
+    ok(events.some((e) => e.kind === 'streak' && e.days === 3), 'Y la racha queda en 3')
+  }
+  {
+    // Racha de 4 días que terminó anteayer: se repara pagando 100 XP del nivel actual
+    const id = await newProfile({ xp: 250, freezes: 0, checkIns: range(5, 2) }) // nivel 2, 150 XP dentro del nivel
+    const r = await repairStreak(id)
+    const p = await get(id)
+    ok(typeof r === 'object' && r.cost === 100, 'Reparar: cuesta 100 XP por día perdido')
+    ok(p.xp === 150 && p.frozenDays?.includes(ago(1)) && p.streakLossSeen === ago(2), 'Reparar: descuenta XP, salva ayer y marca el aviso como visto')
+    ok(streakOf(p).current === 5 && !streakOf(p).lost, `Reparar: la racha vuelve (5 días, current=${streakOf(p).current})`)
+  }
+  {
+    const id = await newProfile({ xp: 120, checkIns: range(5, 2) }) // nivel 2, solo 20 XP dentro del nivel
+    ok((await repairStreak(id)) === 'poor' && (await get(id)).xp === 120, 'Sin XP suficiente en el nivel: no se repara ni se descuenta')
+  }
+  {
+    const id = await newProfile({ xp: 900, checkIns: range(8, 4) }) // faltaron 3 días
+    ok((await repairStreak(id)) === undefined && (await get(id)).frozenDays === undefined, 'Pasaron más de 2 días: ya no se puede reparar')
+  }
+  {
+    const id = await newProfile({ checkIns: range(5, 2) })
+    await dismissStreakLoss(id, ago(2))
+    ok((await get(id)).streakLossSeen === ago(2), 'Empezar de nuevo: el aviso no vuelve')
+  }
+  {
+    const id = await newProfile({ xp: 0, checkIns: [] })
+    await db.transactions.put({ id: id + 's', userId: id, type: 'gasto', amount: 5, accountId: 'a', date: T, createdAt: Date.now(), source: 'sms' })
+    await markReviewed(id, [id + 's'])
+    ok((await db.transactions.get(id + 's'))?.reviewed === true && (await get(id)).checkIns?.join() === T, 'Revisar los SMS: quedan confirmados y cierra el día')
+  }
   // --- Logros ----------------------------------------------------------------------------
   {
     const id = await newProfile({ xp: 0 })

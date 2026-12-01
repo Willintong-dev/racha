@@ -31,7 +31,7 @@ export function Profile() {
   const [freezeInfo, setFreezeInfo] = useState(false)
   const [rateFor, setRateFor] = useState<string | null>(null)
 
-  const { streak, level: lvl } = useData()
+  const { streak, look, level: lvl } = useData()
   // Monedas que usas en tus cuentas activas
   const used = [...new Set([main, ...accounts.filter((a) => !a.archived).map((a) => a.currency)])]
   const foreign = used.filter((c) => c !== main)
@@ -44,7 +44,7 @@ export function Profile() {
 
       <div className="flex flex-col items-center text-center">
         <motion.div animate={{ y: [0, -6, 0] }} transition={{ repeat: Infinity, duration: 3 }}>
-          <Avatar index={profile.avatar} size={110} look={profile.wardrobe} onClick={() => navigate('/perfil/vestidor')} />
+          <Avatar index={profile.avatar} size={110} look={look} onClick={() => navigate('/perfil/vestidor')} />
         </motion.div>
         <p className="mt-1 text-xs text-muted">Toca tu avatar para vestirlo</p>
         <p className="mt-3 text-2xl font-black">{profile.name}</p>
@@ -77,7 +77,7 @@ export function Profile() {
         <GameTile
           emoji="👕"
           title="Vestidor"
-          value={`${WARDROBE.filter((w) => isUnlocked(w, lvl.level, profile.achievements)).length}/${WARDROBE.length}`}
+          value={`${WARDROBE.filter((w) => isUnlocked(w, lvl.level, profile.achievements, streak.current)).length}/${WARDROBE.length}`}
           onClick={() => navigate('/perfil/vestidor')}
         />
         <GameTile emoji="🧊" title="Congeladores" value={`${freezesOf(profile)}/${FREEZE_MAX}`} onClick={() => setFreezeInfo(true)} />
@@ -106,8 +106,8 @@ export function Profile() {
           >
             <b>🧊 Congeladores de racha</b>
             <p className="mt-1 text-muted">
-              Si un día no registras nada o te pasas del límite, usamos uno automáticamente para que tu racha no se pierda. Ganas +1 cada vez que
-              subes de nivel (máximo {FREEZE_MAX}).
+              Si un día no cierras tu día en la app, usamos uno automáticamente para que tu racha no se pierda. Ganas +1 cada 7 días de racha
+              (máximo {FREEZE_MAX}).
             </p>
           </motion.div>
         )}

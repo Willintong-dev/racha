@@ -114,7 +114,7 @@ const LIST_LIMIT = 100
 // ---------------------------------------------------------------------------
 
 export function Ranking() {
-  const { userId, profile, txs, debts, fixedCats, toMain, streak, level } = useData()
+  const { userId, profile, txs, debts, fixedCats, toMain, streak, level, look } = useData()
   const { mode, user } = useAuth()
   const navigate = useNavigate()
   const health = useMemo(
@@ -159,7 +159,7 @@ export function Ranking() {
           health={health}
           myLeague={myLeague}
           avatar={profile.avatar}
-          wardrobe={profile.wardrobe}
+          wardrobe={look}
           level={level.level}
           onLeave={() => {
             writeParticipation(userId, null)
@@ -475,7 +475,7 @@ const PARTS: { id: ScorePart; emoji: string; name: string; tip: (h: HealthScore)
         ? 'Define un límite diario en tu Perfil para ganar estos puntos completos.'
         : 'Días de los últimos 30 en que tu gasto del día a día quedó dentro del límite.',
   },
-  { id: 'streak', emoji: '🔥', name: 'Racha', tip: () => 'Registra tus movimientos cada día: 30 días seguidos dan el máximo.' },
+  { id: 'streak', emoji: '🔥', name: 'Racha', tip: () => 'Cierra tu día en la app todos los días: 30 días de racha dan el máximo.' },
   {
     id: 'debts',
     emoji: '💳',

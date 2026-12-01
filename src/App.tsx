@@ -25,6 +25,7 @@ import { Achievements } from './screens/Achievements'
 import { Ranking } from './screens/Ranking'
 import { SmsCapture } from './screens/SmsCapture'
 import { GameEngine } from './components/GameEngine'
+import { StreakLost } from './components/StreakLost'
 import { ErrorBoundary } from './components/ErrorBoundary'
 
 function AppLayout() {
@@ -49,6 +50,7 @@ function AppLayout() {
         </div>
         <TabBar />
         <GameEngine />
+        <StreakLost />
       </QuickAddProvider>
     </DataProvider>
   )

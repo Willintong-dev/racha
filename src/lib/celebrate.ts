@@ -1,6 +1,8 @@
 export type CelebrateEvent =
   | { kind: 'xp'; amount: number; label?: string }
-  | { kind: 'levelup'; level: number; unlocked?: number; gotFreeze?: boolean }
+  | { kind: 'levelup'; level: number; unlocked?: number }
+  /** Cerraste el día: se enciende el fuego. `milestone` = 7, 14, 30, 50, 100 o 365 días */
+  | { kind: 'streak'; days: number; milestone?: boolean; gotFreeze?: boolean }
   | { kind: 'achievement'; items: { emoji: string; name: string }[] }
   | { kind: 'freeze'; text: string }
   | { kind: 'payoff'; name: string; emoji: string }

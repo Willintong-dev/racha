@@ -19,6 +19,7 @@ import {
   type SmsTokenStatus,
 } from '../lib/smsCapture'
 import { BigButton, Page } from '../components/ui'
+import { AutomationTutorial } from '../components/AutomationTutorial'
 
 /** Pantalla "Registro desde SMS": código personal, nombre en el banco, cuentas, prueba y atajo de iOS. */
 export function SmsCapture() {
@@ -450,31 +451,12 @@ function ShortcutGuide() {
  */
 function NativeAutomationGuide({ currency }: { currency: string }) {
   return (
-    <div className="rounded-2xl bg-card2 p-4">
-      <Steps>
-        <li>
-          Abre <b>Atajos</b> → pestaña <b>Automatización</b> → <b>+</b> → <b>Mensaje</b>.
-        </li>
-        <li>
-          En <b>El mensaje contiene</b> escribe <code className="rounded bg-card px-1.5 font-bold">{currency}</code>. Deja el remitente vacío.
-        </li>
-        <li>
-          Marca <b>Ejecutar inmediatamente</b> y toca <b>Siguiente</b>.
-        </li>
-        <li>
-          Busca <b>Racha</b> y elige <b>Registrar SMS en Racha</b>.
-        </li>
-        <li>
-          Toca <b>Mensaje</b> dentro de la acción, elige <b>Entrada del atajo</b> y toca <b>Listo</b>.
-        </li>
-      </Steps>
-      <a href="shortcuts://" className="grad mt-4 block rounded-2xl py-3.5 text-center font-extrabold text-white">
-        Abrir Atajos
-      </a>
+    <>
+      <AutomationTutorial currency={currency} />
       <p className="mt-3 text-xs text-muted">
         Mensajes que digan {currency} pero no sean del banco se ignoran solos: Racha solo registra los que tienen el formato de tu banco.
       </p>
-    </div>
+    </>
   )
 }
 

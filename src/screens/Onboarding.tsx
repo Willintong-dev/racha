@@ -127,10 +127,10 @@ export function Onboarding() {
                 className="rounded-2xl border border-line bg-card px-4 py-4 text-2xl font-extrabold"
               />
               <p className="mt-6 mb-3 font-bold text-muted">Elige tu compañero</p>
-              <div className="grid grid-cols-6 gap-2">
+              <div className="grid grid-cols-5 justify-items-center gap-2">
                 {AVATARS.map((_, i) => (
                   <motion.div key={i} animate={{ scale: avatar === i ? 1.15 : 1, opacity: avatar === i ? 1 : 0.55 }}>
-                    <Avatar index={i} size={46} onClick={() => setAvatar(i)} />
+                    <Avatar index={i} size={52} onClick={() => setAvatar(i)} />
                   </motion.div>
                 ))}
               </div>

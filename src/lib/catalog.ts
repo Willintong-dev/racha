@@ -130,6 +130,10 @@ export const AVATARS = [
   { emoji: '🐯', from: '#ea580c', to: '#fbbf24' },
   { emoji: '🐧', from: '#0ea5e9', to: '#818cf8' },
   { emoji: '🦄', from: '#ec4899', to: '#a78bfa' },
+  { emoji: '🐓', from: '#ff6b4a', to: '#7a2a8c' },
+  { emoji: '🐔', from: '#ffd8a8', to: '#ff8a7a' },
+  { emoji: '🦝', from: '#a7b3cc', to: '#4a5672' },
+  { emoji: '🐺', from: '#5b6b8c', to: '#2c3550' },
 ]
 
 // ---------------------------------------------------------------------------

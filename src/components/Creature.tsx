@@ -15,34 +15,12 @@ import type { ReactNode } from 'react'
  * viewBox de referencia 0 0 120 120: cuerpo y72–102, pies y≈106, suelo y≈117.
  */
 
-const INK = '#2b2340'
+import { bowl, dome, domeE, INK, RTri, Vol, type Species } from './creatureKit'
+import gallo from './species/gallo'
+import gallina from './species/gallina'
+import mapache from './species/mapache'
+import lobito from './species/lobito'
 
-// ---------------------------------------------------------------------------
-// Formas base y volumen
-// ---------------------------------------------------------------------------
-
-/** Medio círculo con la base plana abajo (cúpula). */
-const dome = (cx: number, y: number, r: number) => `M${cx - r} ${y} A${r} ${r} 0 0 1 ${cx + r} ${y} Z`
-/** Media elipse con la base plana abajo. */
-const domeE = (cx: number, y: number, rx: number, ry: number) => `M${cx - rx} ${y} A${rx} ${ry} 0 0 1 ${cx + rx} ${y} Z`
-/** Medio círculo con la base plana arriba (cuenco). */
-const bowl = (cx: number, y: number, r: number) => `M${cx - r} ${y} A${r} ${r} 0 0 0 ${cx + r} ${y} Z`
-
-/** Triángulo redondeado: relleno + trazo del mismo color con uniones redondas. */
-function RTri({ d, fill, r = 6 }: { d: string; fill: string; r?: number }) {
-  return <path d={d} fill={fill} stroke={fill} strokeWidth={r} strokeLinejoin="round" />
-}
-
-/** Dibuja las formas (sin `fill` propio) con color + sombra inferior + brillo superior → volumen 2.5D. */
-function Vol({ fill, children, shine = true }: { fill: string; children: ReactNode; shine?: boolean }) {
-  return (
-    <>
-      <g fill={fill}>{children}</g>
-      <g fill="url(#crShade)">{children}</g>
-      {shine && <g fill="url(#crShine)">{children}</g>}
-    </>
-  )
-}
 
 /** Gradientes compartidos (ids idénticos en todos los avatares). */
 function Defs() {
@@ -68,71 +46,6 @@ function Defs() {
 // Especies
 // ---------------------------------------------------------------------------
 
-/** Caja de la cabeza: cada especie es más o menos cabezona. */
-interface HeadBox {
-  x: number
-  y: number
-  w: number
-  h: number
-  rx: number
-}
-
-interface Species {
-  name: string
-  head: HeadBox
-  headColor: string
-  body: string
-  belly: string
-  arms: string
-  feet: string
-  /** Centros de los ojos */
-  eyes: [number, number, number, number]
-  /** 'dark' = ojos grandes oscuros con brillo; 'white' = blanco + pupila */
-  eyeStyle?: 'dark' | 'white'
-  /** Tamaño de los ojos blancos (1 = normal) */
-  eyeScale?: number
-  /** Ojos oscuros sobre mancha oscura (panda): color del aro claro que los separa de la mancha */
-  eyeRim?: string
-  /** Geometría de la cabeza SIN fill (si no es el rectángulo redondeado de `head`) */
-  headGeo?: ReactNode
-  /**
-   * Cómo lleva gorra/casco: 'cover' = le envuelve la parte de arriba de la cabeza;
-   * 'sit' = va pequeño encima. (La rana usa 'cover' con capBehind para el casco y capPerch para la gorra.)
-   */
-  capMode?: 'cover' | 'sit'
-  /**
-   * Gorra/casco detrás de la cabeza (rana): se dibujan antes que la cabeza, así las cúpulas de los ojos
-   * quedan delante y se ve llevado detrás de los ojos.
-   */
-  capBehind?: boolean
-  /**
-   * Gorra encaramada (rana): va sobre la cabeza entre las cúpulas de los ojos, un poco ladeada; las cúpulas
-   * (geometría sin fill en `eyeDomes`) se vuelven a dibujar delante, así tapan el borde de la copa y los ojos se ven enteros.
-   * base = altura del borde, w = ancho de la copa, tilt = inclinación en grados.
-   */
-  capPerch?: { base: number; w: number; tilt: number }
-  /** Cúpulas de los ojos sin fill (para recortar la cabeza y redibujarlas delante de la gorra encaramada) */
-  eyeDomes?: ReactNode
-  /** Zona donde se apoyan los sombreros si no es la cabeza (rana: entre las cúpulas de los ojos) */
-  hatZone?: { cx: number; top: number; w: number }
-  /** Inclinación de los sombreros (grados) */
-  tilt?: number
-  /** Dónde va el moño */
-  bow: [number, number]
-  ears?: ReactNode
-  face?: ReactNode
-  snout?: ReactNode
-  /** Melena sobre la cabeza — se oculta con sombrero cerrado */
-  crown?: ReactNode
-  /** Cuerno — con la corona sale por el centro */
-  horn?: ReactNode
-  tail?: ReactNode
-  mouth?: 'smile' | 'wide' | 'none'
-  /** Desplazamiento de los cachetes [hacia afuera, hacia abajo] (panda: que no caigan sobre las manchas) */
-  cheeks?: [number, number]
-  /** Brazos y barriga a medida, SIN fill (pingüino: aletas y barriga ovalada); si no, los genéricos */
-  torso?: { arms?: ReactNode; belly?: ReactNode }
-}
 
 const SPECIES: Species[] = [
   // 0 · Zorro — cabeza mediana
@@ -312,6 +225,11 @@ const SPECIES: Species[] = [
       </>
     ),
   },
+  // 6–9 · Granja y bosque (cada uno en su archivo de species/, con las mismas piezas de creatureKit)
+  gallo,
+  gallina,
+  mapache,
+  lobito,
 ]
 
 export const SPECIES_NAMES = SPECIES.map((s) => s.name)
@@ -331,8 +249,23 @@ function capGeometry(s: Species) {
 }
 
 /** Personaje completo (como <g>, dentro de un <svg> con viewBox que contenga 0 0 120 120). */
-export function Character({ species, hat, happy = 0, still }: { species: number; hat?: string; happy?: number; still?: boolean }) {
-  const s = (Number.isInteger(species) && SPECIES[species]) || SPECIES[0]
+export function Character({
+  species,
+  hat,
+  happy = 0,
+  still,
+  draft,
+}: {
+  species: number
+  hat?: string
+  happy?: number
+  still?: boolean
+  /** Solo para el renderizador de pruebas (scripts/render-species.tsx): dibuja una especie que aún no está en la lista */
+  draft?: Species
+}) {
+  const s = draft ?? ((Number.isInteger(species) && SPECIES[species]) || SPECIES[0])
+  // ids de los recortes: uno por especie (un borrador no debe usar el de otra especie en la misma página)
+  const clipKey = draft ? `d${draft.name}`.replace(/\W/g, '') : species
   const [lx, ly, rx, ry] = s.eyes
   const h = s.head
   // Gafas, moño y corona (abierta) dejan ver cuerno y melena; los demás sombreros los tapan
@@ -389,9 +322,9 @@ export function Character({ species, hat, happy = 0, still }: { species: number;
               <Hat id="hat_gorra" s={s} />
               {/* Las cúpulas de los ojos vuelven delante de la gorra (misma cabeza, recortada a las cúpulas) */}
               <defs>
-                <clipPath id={`crDomeClip${species}`}>{s.eyeDomes}</clipPath>
+                <clipPath id={`crDomeClip${clipKey}`}>{s.eyeDomes}</clipPath>
               </defs>
-              <g clipPath={`url(#crDomeClip${species})`}>
+              <g clipPath={`url(#crDomeClip${clipKey})`}>
                 <Vol fill={s.headColor}>{s.headGeo}</Vol>
               </g>
               <Hat id="hat_gorra" s={s} part="brim" />
@@ -458,11 +391,11 @@ export function Character({ species, hat, happy = 0, still }: { species: number;
           {covers && s.ears && (
             <>
               <defs>
-                <clipPath id={`crEarClip${species}`}>
+                <clipPath id={`crEarClip${clipKey}`}>
                   <rect x="-20" y="-40" width="160" height={capGeometry(s).base - capGeometry(s).domeH * 0.55 + 40} />
                 </clipPath>
               </defs>
-              <g clipPath={`url(#crEarClip${species})`}>
+              <g clipPath={`url(#crEarClip${clipKey})`}>
                 <g className="cr-ears">{s.ears}</g>
               </g>
             </>

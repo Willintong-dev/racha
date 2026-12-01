@@ -77,6 +77,30 @@ export function Avatar({
   )
 }
 
+/**
+ * Con una hoja abierta, la página de atrás no se mueve. En iOS `overflow: hidden` en el body no alcanza:
+ * se fija el body en su posición (position: fixed + top) y al cerrar se vuelve al mismo scroll.
+ * Cuenta las hojas abiertas, así una hoja dentro de otra no suelta el bloqueo antes de tiempo.
+ */
+let locks = 0
+let savedY = 0
+function useScrollLock(active: boolean) {
+  useEffect(() => {
+    if (!active) return
+    const b = document.body.style
+    if (locks++ === 0) {
+      savedY = window.scrollY
+      Object.assign(b, { position: 'fixed', top: `-${savedY}px`, left: '0', right: '0', overflow: 'hidden' })
+    }
+    return () => {
+      if (--locks === 0) {
+        Object.assign(b, { position: '', top: '', left: '', right: '', overflow: '' })
+        window.scrollTo(0, savedY)
+      }
+    }
+  }, [active])
+}
+
 export function Sheet({
   open,
   onClose,
@@ -89,6 +113,7 @@ export function Sheet({
   children: ReactNode
 }) {
   const controls = useDragControls()
+  useScrollLock(open)
   return (
     <AnimatePresence>
       {open && (
@@ -119,7 +144,8 @@ export function Sheet({
               <div className="h-1.5 w-12 rounded-full bg-white/20" />
             </div>
             {title && <h2 className="px-5 pb-2 text-lg font-extrabold">{title}</h2>}
-            <div className="no-scrollbar overflow-y-auto px-5 pb-5">{children}</div>
+            {/* min-h-0: sin esto, en una columna flex el contenido no se encoge y nunca hace scroll (en iPhone el dedo movía lo de atrás) */}
+            <div className="no-scrollbar min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-5 pb-5">{children}</div>
           </motion.div>
         </>
       )}

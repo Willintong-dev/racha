@@ -13,6 +13,8 @@ import { TxRow } from '../components/TxRow'
 import { useQuickAdd } from '../components/QuickAdd'
 import { StreakSheet } from '../components/StreakSheet'
 import { MonthCard } from '../components/MonthCard'
+import { BudgetsCard } from '../components/BudgetsCard'
+import { OthersCard } from '../components/OthersCard'
 import { CloseDayCard } from '../components/CloseDay'
 import { FEATURES } from '../lib/features'
 import { Flame, TIERS } from '../components/Flame'
@@ -82,6 +84,10 @@ export function Home() {
 
       {/* Balance del mes: presupuesto del día a día vs lo gastado */}
       <MonthCard />
+
+      <BudgetsCard />
+
+      <OthersCard />
 
       <SmsInvite />
 

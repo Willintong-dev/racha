@@ -105,7 +105,14 @@ export function parseSmsDate(raw: string): string | null {
 
 /** "THE MARKET HALL" → "The Market Hall" (deja siglas cortas como "KFC") */
 export function cleanName(raw: string) {
-  const t = raw.replace(/\s+/g, ' ').trim().replace(/[.,;]$/, '')
+  const t = raw
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.,;]$/, '')
+    // Marcas del procesador de pago, no del comercio: "UBER * PENDING" → "UBER", "CYBS SNOONU" → "SNOONU"
+    .replace(/\s*\*\s*pending\b.*$/i, '')
+    .replace(/^cybs\s+/i, '')
+    .trim()
   if (t !== t.toUpperCase()) return t
   return t
     .split(' ')

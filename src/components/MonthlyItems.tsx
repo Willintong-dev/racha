@@ -4,7 +4,7 @@ import { Pencil, Plus, X } from 'lucide-react'
 import type { CustomCategory, MonthlyItem } from '../lib/db'
 import { categoryForName, CUSTOM_NAME_MAX, type MonthlyPreset } from '../lib/catalog'
 import { currencySymbol, formatTyping, getMainCurrency, money, parseAmount, uid } from '../lib/format'
-import { monthlyImpact, sumItems, type ImpactBase } from '../lib/finance'
+import { isBudgetItem, monthlyImpact, sumItems, type ImpactBase } from '../lib/finance'
 import { AnimatedMoney, BigButton, NumPad } from './ui'
 import { EmojiGrid } from './EmojiGrid'
 
@@ -31,6 +31,7 @@ export function MonthlyItems({
   hint,
   categories,
   impact,
+  budgetToggle,
 }: {
   items: MonthlyItem[]
   onChange: (items: MonthlyItem[]) => void
@@ -45,6 +46,8 @@ export function MonthlyItems({
   categories?: { existing: CustomCategory[]; onCreate: (cat: CustomCategory) => void }
   /** Muestra en vivo cómo cambia tu límite diario mientras escribes el monto. `noun`: "este gasto" / "esta cuota". */
   impact?: ImpactBase & { noun: string }
+  /** Gastos fijos: cada uno con categoría se marca como pago fijo o como presupuesto (Racha muestra cuánto queda) */
+  budgetToggle?: boolean
 }) {
   const [editing, setEditing] = useState<Editing | null>(null)
   const total = sumItems(items)
@@ -65,7 +68,9 @@ export function MonthlyItems({
       if (isNew) categories.onCreate(cat)
       categoryId = cat.id
     }
+    const prevItem = items.find((i) => i.id === editing.id)
     const item: MonthlyItem = { id: editing.id ?? uid(), name, emoji: editing.emoji, categoryId, amount }
+    if (prevItem?.budget !== undefined) item.budget = prevItem.budget
     onChange(editing.id ? items.map((i) => (i.id === editing.id ? item : i)) : [...items, item])
     setEditing(null)
   }
@@ -198,6 +203,16 @@ export function MonthlyItems({
                       <span className="flex-1 truncate font-bold">{i.name}</span>
                       <span className="font-extrabold tabular-nums">{money(i.amount)}</span>
                     </button>
+                    {budgetToggle && i.categoryId && (
+                      <button
+                        type="button"
+                        onClick={() => onChange(items.map((x) => (x.id === i.id ? { ...x, budget: !isBudgetItem(x) } : x)))}
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-extrabold ${isBudgetItem(i) ? 'bg-accent/20 text-accent' : 'bg-white/10 text-muted'}`}
+                        title="Fijo = pagas un monto exacto. Presupuesto = se va gastando y Racha te dice cuánto queda."
+                      >
+                        {isBudgetItem(i) ? '🎯 Presupuesto' : '📌 Fijo'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={`Quitar ${i.name}`}
@@ -209,6 +224,11 @@ export function MonthlyItems({
                   </motion.div>
                 ))}
               </AnimatePresence>
+              {budgetToggle && (
+                <p className="bg-card2 px-4 pt-3 text-xs text-muted">
+                  Toca <b className="text-accent">🎯 Presupuesto</b> / <b>📌 Fijo</b>: los presupuestos (como Mercado) se van gastando y en Inicio ves cuánto te queda.
+                </p>
+              )}
               <div className="flex items-center justify-between bg-card2 px-4 py-3">
                 <span className="font-bold text-muted">Total al mes</span>
                 <AnimatedMoney value={total} className="text-lg font-black tabular-nums" />

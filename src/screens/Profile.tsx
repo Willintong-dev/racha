@@ -329,6 +329,7 @@ function ItemsEditor({ kind, onDone }: { kind: 'debts' | 'fixed'; onDone: () => 
       <MonthlyItems
         items={items}
         onChange={setItems}
+        budgetToggle={kind === 'fixed'}
         presets={kind === 'debts' ? DEBT_PRESETS : FIXED_PRESETS}
         question={kind === 'debts' ? '¿Cuánto pagas cada mes de' : '¿Cuánto pagas al mes de'}
         impact={{

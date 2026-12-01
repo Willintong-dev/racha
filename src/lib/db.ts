@@ -70,6 +70,11 @@ export interface MonthlyItem {
   amount: number
   /** Gastos fijos: los gastos de esta categoría no cuentan contra el límite diario (ya están presupuestados). */
   categoryId?: string
+  /**
+   * true = PRESUPUESTO que se va gastando en el mes (Mercado, Transporte…): Racha muestra cuánto queda.
+   * false = pago FIJO de un monto exacto (Arriendo, Netflix). undefined = según la categoría (ver isBudgetItem).
+   */
+  budget?: boolean
 }
 
 /** Categoría creada por el usuario (mismo formato que las del catálogo) */

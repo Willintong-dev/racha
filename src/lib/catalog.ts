@@ -19,6 +19,7 @@ export const CATEGORIES: Category[] = [
   { id: 'suscripciones', name: 'Suscripciones', emoji: '📺', color: '#e11d48', kind: 'gasto' },
   { id: 'seguros', name: 'Seguros', emoji: '🛡️', color: '#0284c7', kind: 'gasto' },
   { id: 'salud', name: 'Salud', emoji: '💊', color: '#ef4444', kind: 'gasto' },
+  { id: 'cuidado', name: 'Cuidado personal', emoji: '💇', color: '#d946ef', kind: 'gasto' },
   { id: 'ocio', name: 'Ocio', emoji: '🎮', color: '#a855f7', kind: 'gasto' },
   { id: 'compras', name: 'Compras', emoji: '🛍️', color: '#ec4899', kind: 'gasto' },
   { id: 'educacion', name: 'Educación', emoji: '📚', color: '#6366f1', kind: 'gasto' },

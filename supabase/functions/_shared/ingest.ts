@@ -12,6 +12,7 @@
  * Todo se inserta con id `sms_<hash>` (si ya existe, no se toca: ni duplicados ni revivir borrados).
  */
 import { findSmsDate, fnv64, parseSmsAmount, recognizeBankSms, type ParsedSms } from './smsParser.ts'
+import { categoryFromRules } from './merchantRules.ts'
 import { extractGeneric, matchTemplate, type SmsExtraction, type SmsTemplate } from './smsTemplate.ts'
 
 /** Lo que guarda el perfil (`profile.smsCapture`) para la captura de SMS */
@@ -68,25 +69,13 @@ const round2 = (n: number) => Math.round(n * 100) / 100
 
 const fmt = (n: number, cur: string) => `${cur} ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
-/** Primera palabra clave que aparezca en el comercio → categoría del catálogo */
-const MERCHANT_RULES: [RegExp, string][] = [
-  [/\b(coffee|cafe|café|starbucks|costa|tim hortons|caribou|arabica|juan valdez)\b/i, 'cafe'],
-  [/\b(talabat|snoonu|deliveroo|keeta|rappi|didi food|ifood|restaurant|restaurante|kitchen|grill|burger|pizza|kfc|mcdonald|shawarma|bakery|panaderia|eatery|food)\b/i, 'comida'],
-  [/\b(carrefour|lulu|hypermarket|supermarket|supermercado|market|monoprix|al meera|spar|grocery|family food|exito|éxito|d1|ara|jumbo|olimpica|olímpica)\b/i, 'mercado'],
-  [/\b(uber|careem|karwa|taxi|metro|woqod|petrol|fuel|parking|terpel|gasolina|peaje|cabify)\b/i, 'transporte'],
-  [/\b(pharmacy|farmacia|drogueria|droguería|clinic|clinica|hospital|medical|dental|wellcare|aster)\b/i, 'salud'],
-  [/\b(netflix|spotify|apple\.com|icloud|google|youtube|disney|osn|shahid|chatgpt|openai|anthropic|hbo|prime video)\b/i, 'suscripciones'],
-  [/\b(ooredoo|vodafone|kahramaa|claro|movistar|tigo|epm|codensa|enel)\b/i, 'servicios'],
-  [/\b(cinema|cine|novo|vox|playstation|steam|nintendo|xbox)\b/i, 'ocio'],
-  [/\b(amazon|noon|ikea|zara|h&m|mall|store|shop|tienda|geekay|jarir|virgin|falabella|mercadolibre)\b/i, 'compras'],
-]
-
 export function guessCategory(p: Pick<ParsedSms, 'hint' | 'type' | 'counterparty'>, settings: SmsCaptureSettings): string {
   if (p.hint === 'salario') return 'salario'
   if (p.hint === 'transferencia') return p.type === 'ingreso' ? 'otros_i' : 'otros_g'
   const learned = settings.merchantCategories?.[p.counterparty.toLowerCase()]
   if (learned) return learned
-  for (const [re, cat] of MERCHANT_RULES) if (re.test(p.counterparty)) return cat
+  const byRule = categoryFromRules(p.counterparty)
+  if (byRule) return byRule
   return p.type === 'ingreso' ? 'otros_i' : 'otros_g'
 }
 

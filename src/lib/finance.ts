@@ -240,3 +240,42 @@ export function monthBalance(p: {
     status,
   }
 }
+
+// ---------------------------------------------------------------------------
+// Presupuestos por categoría ("sobres")
+// ---------------------------------------------------------------------------
+
+/** Categorías que por defecto se manejan como presupuesto que se va gastando (no como pago fijo exacto) */
+export const BUDGET_CATEGORIES = new Set(['mercado', 'transporte', 'comida', 'cafe', 'ocio', 'compras', 'salud', 'cuidado', 'hogar'])
+
+/** ¿Este gasto mensual es un presupuesto (muestra cuánto queda) o un pago fijo? */
+export const isBudgetItem = (i: MonthlyItem) => i.budget ?? (!!i.categoryId && BUDGET_CATEGORIES.has(i.categoryId))
+
+export interface CategoryBudget {
+  item: MonthlyItem
+  /** Gastado este mes en la categoría, en moneda principal */
+  spent: number
+  /** Lo que queda (negativo = te pasaste) */
+  left: number
+  /** spent / amount */
+  pct: number
+}
+
+/**
+ * Cuánto llevas y cuánto te queda este mes de cada presupuesto (gastos mensuales marcados como presupuesto,
+ * con categoría). `month` = "YYYY-MM". Varios presupuestos con la misma categoría comparten lo gastado.
+ */
+export function categoryBudgets(items: MonthlyItem[] | undefined, txs: Transaction[], toMain: ToMain = identity, month = todayStr().slice(0, 7)): CategoryBudget[] {
+  const list = (items ?? []).filter((i) => isBudgetItem(i) && i.categoryId && i.amount > 0)
+  if (!list.length) return []
+  const spentBy = new Map<string, number>()
+  for (const t of txs) {
+    if (t.type !== 'gasto' || !t.categoryId || !t.date.startsWith(month)) continue
+    spentBy.set(t.categoryId, (spentBy.get(t.categoryId) ?? 0) + toMain(t.amount, t.accountId))
+  }
+  return list.map((item) => {
+    const spent = Math.round((spentBy.get(item.categoryId!) ?? 0) * 100) / 100
+    return { item, spent, left: Math.round((item.amount - spent) * 100) / 100, pct: spent / item.amount }
+  })
+}
+

@@ -14,6 +14,7 @@ import { useQuickAdd } from '../components/QuickAdd'
 import { StreakSheet } from '../components/StreakSheet'
 import { MonthCard } from '../components/MonthCard'
 import { CloseDayCard } from '../components/CloseDay'
+import { FEATURES } from '../lib/features'
 import { Flame, TIERS } from '../components/Flame'
 import { flameTier } from '../lib/streak'
 
@@ -84,7 +85,7 @@ export function Home() {
 
       <SmsInvite />
 
-      <UpcomingPayments />
+      {FEATURES.debts && <UpcomingPayments />}
 
       {/* Últimos movimientos */}
       <div className="mt-6 mb-2 flex items-center justify-between">

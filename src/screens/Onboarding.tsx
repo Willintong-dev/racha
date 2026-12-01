@@ -335,7 +335,7 @@ function LimitStep({
 
   if (suggested <= 0) {
     return (
-      <Card emoji="⚠️" title="Tus pagos superan tu ingreso" sub="No te preocupes: en la pestaña Deudas armamos un plan para salir más rápido.">
+      <Card emoji="⚠️" title="Tus pagos superan tu ingreso" sub="No te preocupes: muy pronto, en la pestaña Deudas, te armamos un plan para salir más rápido.">
         {breakdown}
         <Bottom>
           <BigButton onClick={() => onFinish(undefined)} disabled={busy}>

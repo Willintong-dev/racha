@@ -2,6 +2,7 @@ import type { Account, Debt, Profile, Transaction, Wardrobe } from './db'
 import type { ToMain } from './finance'
 import { addDays, todayStr } from './format'
 import { FREEZE_MAX } from './streak'
+import { DEBT_ACHIEVEMENTS, FEATURES } from './features'
 
 // ---------------------------------------------------------------------------
 // Logros
@@ -76,6 +77,9 @@ export const ACHIEVEMENTS: Achievement[] = [
 ]
 
 export const achievementById = (id: string) => ACHIEVEMENTS.find((a) => a.id === id)
+
+/** Logros que se muestran (los de secciones apagadas no se ven, ver features.ts) */
+export const VISIBLE_ACHIEVEMENTS = ACHIEVEMENTS.filter((a) => FEATURES.debts || !DEBT_ACHIEVEMENTS.has(a.id))
 
 /** Logros cumplidos que aún no están desbloqueados. "libre" exige haber tenido al menos una deuda. */
 export function newlyEarned(c: GameCtx) {

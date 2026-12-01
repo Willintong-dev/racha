@@ -26,6 +26,8 @@ import { Ranking } from './screens/Ranking'
 import { SmsCapture } from './screens/SmsCapture'
 import { GameEngine } from './components/GameEngine'
 import { StreakLost } from './components/StreakLost'
+import { FEATURES } from './lib/features'
+import { DebtsComingSoon } from './screens/ComingSoon'
 import { ErrorBoundary } from './components/ErrorBoundary'
 
 function AppLayout() {
@@ -93,9 +95,15 @@ function Root() {
         <Route path="movimientos" element={<Movements />} />
         <Route path="cuentas" element={<Accounts />} />
         <Route path="cuentas/:id" element={<AccountDetail />} />
-        <Route path="deudas" element={<Debts />} />
-        <Route path="deudas/simulador" element={<DebtSimulator />} />
-        <Route path="deudas/:id" element={<DebtDetail />} />
+        {FEATURES.debts ? (
+          <>
+            <Route path="deudas" element={<Debts />} />
+            <Route path="deudas/simulador" element={<DebtSimulator />} />
+            <Route path="deudas/:id" element={<DebtDetail />} />
+          </>
+        ) : (
+          <Route path="deudas/*" element={<DebtsComingSoon />} />
+        )}
         <Route path="perfil" element={<Profile />} />
         <Route path="perfil/vestidor" element={<Wardrobe />} />
         <Route path="perfil/logros" element={<Achievements />} />

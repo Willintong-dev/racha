@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Home, List, Plus, TrendingDown, Wallet } from 'lucide-react'
 import { useQuickAdd } from './QuickAdd'
+import { FEATURES } from '../lib/features'
 
 const LEFT = [
   { to: '/', icon: Home, label: 'Inicio' },
@@ -9,10 +10,10 @@ const LEFT = [
 ]
 const RIGHT = [
   { to: '/cuentas', icon: Wallet, label: 'Cuentas' },
-  { to: '/deudas', icon: TrendingDown, label: 'Deudas' },
+  { to: '/deudas', icon: TrendingDown, label: 'Deudas', soon: !FEATURES.debts },
 ]
 
-function Tab({ to, icon: Icon, label }: (typeof LEFT)[number]) {
+function Tab({ to, icon: Icon, label, soon }: { to: string; icon: typeof Home; label: string; soon?: boolean }) {
   return (
     <NavLink to={to} end={to === '/'} className="relative flex flex-1 flex-col items-center gap-0.5 py-2">
       {({ isActive }) => (
@@ -26,6 +27,9 @@ function Tab({ to, icon: Icon, label }: (typeof LEFT)[number]) {
           )}
           <Icon size={22} className={`relative ${isActive ? 'text-accent' : 'text-muted'}`} strokeWidth={isActive ? 2.6 : 2} />
           <span className={`relative text-[10px] font-bold ${isActive ? 'text-ink' : 'text-muted'}`}>{label}</span>
+          {soon && (
+            <span className="absolute top-0.5 right-1 rounded-full bg-accent px-1.5 text-[8px] leading-4 font-black text-white uppercase">Pronto</span>
+          )}
         </>
       )}
     </NavLink>

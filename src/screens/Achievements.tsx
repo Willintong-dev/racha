@@ -2,7 +2,7 @@ import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { useData } from '../lib/data'
-import { ACHIEVEMENTS, WARDROBE, type GameCtx } from '../lib/game'
+import { VISIBLE_ACHIEVEMENTS as ACHIEVEMENTS, WARDROBE, type GameCtx } from '../lib/game'
 import { Page } from '../components/ui'
 
 export function Achievements() {

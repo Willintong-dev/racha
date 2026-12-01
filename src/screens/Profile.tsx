@@ -6,7 +6,7 @@ import { useData } from '../lib/data'
 import { useAuth } from '../lib/auth'
 import { db, type CustomCategory, type MonthlyItem, type Profile as ProfileT } from '../lib/db'
 import { DEBT_PRESETS, FIXED_PRESETS } from '../lib/catalog'
-import { ACHIEVEMENTS, FREEZE_MAX, freezesOf, isUnlocked, WARDROBE } from '../lib/game'
+import { VISIBLE_ACHIEVEMENTS, FREEZE_MAX, freezesOf, isUnlocked, WARDROBE } from '../lib/game'
 import { monthlyDebtTotal, suggestedDailyLimit, sumItems } from '../lib/finance'
 import { currencyInfo, currencySymbol, formatTyping, money, parseAmount } from '../lib/format'
 import { celebrate } from '../lib/celebrate'
@@ -71,7 +71,7 @@ export function Profile() {
         <GameTile
           emoji="🏅"
           title="Logros"
-          value={`${Object.keys(profile.achievements ?? {}).length}/${ACHIEVEMENTS.length}`}
+          value={`${VISIBLE_ACHIEVEMENTS.filter((a) => profile.achievements?.[a.id]).length}/${VISIBLE_ACHIEVEMENTS.length}`}
           onClick={() => navigate('/perfil/logros')}
         />
         <GameTile

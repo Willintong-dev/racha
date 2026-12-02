@@ -2,7 +2,7 @@
  * Pruebas de la lectura de SMS bancarios (smsParser.ts) con mensajes reales del banco (Qatar, QAR).
  * Ejecutar: esbuild tests/sms.test.ts --bundle --platform=node --outfile=sms.test.mjs --format=esm && node sms.test.mjs
  */
-import { cleanName, parseBankSms, parseSmsAmount, parseSmsDate } from '../supabase/functions/_shared/smsParser'
+import { cleanName, parseBankSms, parseSmsAmount, parseSmsDate, recognizeBankSms } from '../supabase/functions/_shared/smsParser'
 
 let failures = 0
 const ok = (c: boolean, m: string) => {
@@ -75,7 +75,14 @@ ok(card?.amount === 84.5 && card?.currency === 'QAR', 'tarjeta: QAR 84.50')
 ok(card?.account.kind === 'card' && card?.account.ref === '2693', 'tarjeta: cuenta = tarjeta 2693')
 ok(card?.counterparty === 'The Market Hall' && card?.note === 'The Market Hall', 'tarjeta: comercio')
 ok(card?.date === '2026-11-30' && card?.time === '20:25', 'tarjeta: fecha y hora')
-ok(card?.balances.card === 13044.68, 'tarjeta: saldo reportado')
+ok(card?.balances.current === 13044.68, 'tarjeta débito: el saldo es de la cuenta corriente')
+ok(card?.bankKind === 'current' && card?.balanceCurrency === 'QAR', 'tarjeta débito: bankKind current, saldo en QAR')
+const USD_CARD = CARD.replace('QAR 84.50', 'USD 25.00')
+const usd = parseBankSms(USD_CARD, OWNER)
+ok(usd?.currency === 'USD' && usd?.balanceCurrency === 'QAR' && usd?.balances.current === 13044.68, 'compra en USD: el saldo sigue en QAR (moneda del saldo aparte)')
+const credit = parseBankSms(CARD.replace('Debit Card', 'Credit Card'), OWNER)
+ok(credit?.type === 'gasto' && credit.amount === 84.5, 'tarjeta de crédito: gasto')
+ok(credit?.bankKind === undefined && Object.keys(credit?.balances ?? { x: 1 }).length === 0 && credit?.balanceCurrency === undefined, 'tarjeta de crédito: no guarda saldo (es cupo, no cuenta)')
 ok(card?.hint === 'compra', 'tarjeta: pista compra')
 
 // --- Salario ---
@@ -86,7 +93,7 @@ ok(sal?.account.ref === 'SAV1' && sal?.account.kind === 'saving', 'salario: cuen
 ok(sal?.counterparty === 'Salario' && sal?.hint === 'salario', 'salario: contraparte y pista')
 ok(sal?.note === 'Salario · November payroll', 'salario: nota con la nómina')
 ok(sal?.date === '2026-11-25' && sal?.time === '17:32', 'salario: fecha y hora')
-ok(sal?.balances.saving === 14500, 'salario: saldo reportado')
+ok(sal?.balances.saving === 14500 && sal?.bankKind === 'saving', 'salario: saldo de la cuenta de ahorro (SAV1)')
 
 // --- Transferencia recibida de otra persona ---
 const cr = parseBankSms(CREDIT_OTHER, OWNER)
@@ -103,6 +110,13 @@ ok(dr?.type === 'gasto' && dr?.note === 'Transferencia a Joan Sebastian Garcia P
 // --- Entre mis cuentas: se omite ---
 ok(parseBankSms(OWN_TRANSFER, OWNER) === null, 'traspaso ahorro → corriente con ref = titular: se omite')
 ok(parseBankSms(OWN_TRANSFER, { ownerNames: ['  willintong   ramirez rodriguez '] }) === null, 'el nombre del titular se compara sin tildes, mayúsculas ni espacios')
+const cp = recognizeBankSms(OWN_TRANSFER, OWNER)
+ok(cp.kind === 'checkpoint', `traspaso entre mis cuentas: punto de control (${cp.kind})`)
+if (cp.kind === 'checkpoint') {
+  ok(cp.sms.balances.saving === 0 && cp.sms.balances.current === 14658.92, 'punto de control: trae los dos saldos (ahorro 0, corriente 14,658.92)')
+  ok(cp.sms.bankKind === 'saving' && cp.sms.account.ref === '3101' && cp.sms.time === '17:56' && cp.sms.date === '2026-11-25', 'punto de control: cuenta que movió (ahorro 3101), fecha y hora')
+  ok(cp.sms.dedupKey === (recognizeBankSms(OWN_TRANSFER.replace(/\n/g, ' '), OWNER) as { sms: { dedupKey: string } }).sms.dedupKey, 'punto de control: clave estable')
+}
 const unknownOwner = parseBankSms(OWN_TRANSFER)
 ok(unknownOwner?.type === 'gasto', 'sin nombre del titular configurado: el traspaso se ve como gasto (por eso el onboarding lo pide)')
 

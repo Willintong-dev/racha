@@ -45,8 +45,22 @@ export interface Transaction {
   createdAt: number
   /** 'sms' = lo registró el servidor a partir de un SMS del banco (ingest-sms). Ausente = lo registró el usuario. */
   source?: 'sms'
-  /** Saldo que reportó el banco en ese SMS (en la moneda de la cuenta), para avisar si Racha no cuadra */
+  /** Saldo que reportó el banco en ese SMS (en la moneda de la cuenta), para avisar si Racha no cuadra. Legado: ver bankBalances. */
   bankBalance?: number
+  /** Saldos que reportó el banco en ese SMS, por cuenta del banco (corriente / ahorro), en la moneda de la cuenta */
+  bankBalances?: Partial<Record<BankKind, number>>
+  /** Cuenta del banco que movió el SMS: con `accountId` dice a qué cuenta de Racha corresponde cada saldo */
+  bankKind?: BankKind
+  /** Hora del SMS (HH:MM), para ordenar los saldos del mismo día */
+  time?: string
+  /**
+   * Punto de control: plata entre tus cuentas del banco (tipo 'ajuste', monto 0). Solo guarda los saldos del banco;
+   * no es un movimiento (useData lo deja fuera de `txs`, ver `checkpoints`).
+   */
+  checkpoint?: boolean
+  /** SMS en otra moneda: monto y moneda originales (`amount` ya está convertido a la moneda de la cuenta) */
+  origAmount?: number
+  origCurrency?: string
   /**
    * Pago único (un gasto que no se repite, p. ej. un cheque extra de este mes): baja el saldo y lo que te queda en "Este mes",
    * pero NO cuenta como "te pasaste" del límite diario (racha, puntaje, avisos) ni en los presupuestos.
@@ -66,6 +80,9 @@ export interface Transaction {
 }
 
 export type { SmsExtraction } from '../../supabase/functions/_shared/smsTemplate'
+
+/** Cuenta del banco a la que pertenece un saldo de SMS */
+export type BankKind = 'current' | 'saving'
 
 /** Pago que se repite cada mes (cuota de deuda o gasto fijo), en moneda principal. */
 export interface MonthlyItem {
@@ -146,6 +163,8 @@ export interface Profile {
   frozenDays?: string[]
   /** Días (YYYY-MM-DD) en que cerraste el día en la app: de aquí sale la racha (ver streak.ts). undefined = aún sin migrar */
   checkIns?: string[]
+  /** Días (YYYY-MM-DD) en que confirmaste que no gastaste nada ("Hoy no gasté nada", "Nada, de verdad") */
+  noSpendDays?: string[]
   /** Último día de la racha perdida cuyo aviso ya se mostró */
   streakLossSeen?: string
   /** Categorías creadas por el usuario desde "Otros" (ids `c_…`). Viajan con el perfil a la nube. */

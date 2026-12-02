@@ -22,10 +22,11 @@ import {
   xpMultiplier,
 } from './streak'
 import { celebrate } from './celebrate'
-import { categoryBudgets, fixedCategories, isBudgetItem, levelFromXp, makeLimitOf, makeToMain, payPeriod, rateOf, savingsDecisionId, spentOn, sumItems } from './finance'
+import { categoryBudgets, fixedCategories, isBudgetItem, isMovement, levelFromXp, makeLimitOf, makeToMain, payPeriod, rateOf, savingsDecisionId, spentOn, sumItems } from './finance'
 import { money, todayStr, uid } from './format'
 import { ACCOUNT_TYPES } from './catalog'
 import { addTemplate, buildTemplate } from '../../supabase/functions/_shared/smsTemplate'
+import { bankCheck, reconcileId, type BankCheck } from './reconcile'
 
 /** Máximo de movimientos al día que dan XP (evita registrar basura para subir de nivel). */
 const XP_TX_CAP_PER_DAY = 10
@@ -97,12 +98,16 @@ export async function migrateCheckIns(userId: string) {
 /**
  * Cierra el día de hoy: lo llaman registrar algo a mano, revisar los SMS y "Hoy no gasté nada".
  * La primera vez del día: enciende el fuego (celebración), +XP y, cada 7 días de racha, un congelador.
+ * `noSpend`: "Hoy no gasté nada" → además queda en `noSpendDays` (aunque el día ya estuviera cerrado).
  */
-export async function checkIn(userId: string) {
+export async function checkIn(userId: string, opts: { noSpend?: boolean } = {}) {
   const today = todayStr()
   const r = await db.transaction('rw', db.profiles, db.transactions, async () => {
     const p = await db.profiles.get(userId)
     if (!p) return undefined
+    if (opts.noSpend && !p.noSpendDays?.includes(today)) {
+      await db.profiles.update(userId, { noSpendDays: [...(p.noSpendDays ?? []), today].sort() })
+    }
     const base = p.checkIns ?? (await seedFor(userId, false))
     if (base.includes(today)) return undefined
     const checkIns = [...base, today].sort()
@@ -117,6 +122,16 @@ export async function checkIn(userId: string) {
   globalThis.navigator?.vibrate?.([15, 60, 30])
   celebrate.emit({ kind: 'streak', days: r.days, milestone: MILESTONES.includes(r.days), gotFreeze: r.gotFreeze })
   await addXp(userId, XP.dayClosed, 'Día cerrado')
+}
+
+/**
+ * "Nada, de verdad": confirma que un día pasado (ayer) no tuvo gastos. Solo deja de preguntar por ese día:
+ * no cierra el día ni salva la racha (la racha cuenta el día en que abriste la app).
+ */
+export async function markNoSpend(userId: string, day: string) {
+  await editProfile(userId, (p) =>
+    p.noSpendDays?.includes(day) ? undefined : { patch: { noSpendDays: [...(p.noSpendDays ?? []), day].sort() }, result: true },
+  )
 }
 
 /**
@@ -154,6 +169,8 @@ export async function markReviewed(userId: string, ids: string[]) {
       const t = await db.transactions.get(id)
       if (!t) continue
       if (t.pending) {
+        // Sin monto (SMS en otra moneda sin tasa): hay que abrirlo y escribir cuánto fue; "Todo bien" no lo confirma
+        if (!(t.amount > 0)) continue
         // "Por revisar" confirmado tal cual: ahora sí cuenta
         await db.transactions.put(confirmedCopy(t))
         confirmed.push(t)
@@ -287,7 +304,7 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
   if (tx.type === 'gasto' && !tx.oneOff && tx.date === todayStr()) {
     const p = await db.profiles.get(tx.userId)
     if (p && (p.dailyLimit || p.monthlyIncome)) {
-      const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter((t) => !t.pending)
+      const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter(isMovement)
       const accounts = await db.accounts.where('userId').equals(tx.userId).toArray()
       const toMain = makeToMain(accounts, p.currency, p.rates)
       const fixed = fixedCategories(p.fixedExpenses)
@@ -317,7 +334,7 @@ async function warnBudget(tx: Transaction) {
   const period = payPeriod(p?.payday)
   if (tx.date < period.start || tx.date > period.end) return
   if (!p?.fixedExpenses?.some((i) => i.categoryId === tx.categoryId && isBudgetItem(i))) return
-  const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter((t) => !t.pending)
+  const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter(isMovement)
   const accounts = await db.accounts.where('userId').equals(tx.userId).toArray()
   const toMain = makeToMain(accounts, p.currency, p.rates)
   const b = categoryBudgets(p.fixedExpenses, all, toMain, period).find((x) => x.item.categoryId === tx.categoryId)
@@ -632,18 +649,43 @@ export async function setPrimary(userId: string, accountId: string) {
   })
 }
 
-export async function adjustBalance(acc: Account, current: number, real: number) {
-  const diff = Math.round((real - current) * 100) / 100
+/**
+ * "Ajustar saldo": guarda la diferencia entre lo que dice el banco (`real`) y Racha (`current`) como un ajuste (no es
+ * ingreso ni gasto). Con `opts.id` el ajuste tiene un id fijo: si ya existe (este teléfono ya ajustó ese mismo saldo
+ * del banco), se le suma la diferencia nueva en vez de crear otro.
+ */
+export async function adjustBalance(acc: Account, current: number, real: number, opts: { id?: string; date?: string; note?: string } = {}) {
+  const diff = round2(real - current)
   if (diff === 0) return
-  await db.transactions.add({
-    id: uid(),
-    userId: acc.userId,
-    type: 'ajuste',
-    amount: diff,
-    accountId: acc.id,
-    date: todayStr(),
-    note: 'Ajuste de saldo',
-    createdAt: Date.now(),
+  await db.transaction('rw', db.transactions, async () => {
+    const prev = opts.id ? await db.transactions.get(opts.id) : undefined
+    await db.transactions.put({
+      id: opts.id ?? uid(),
+      userId: acc.userId,
+      type: 'ajuste',
+      amount: round2((prev?.type === 'ajuste' ? prev.amount : 0) + diff),
+      accountId: acc.id,
+      date: opts.date ?? todayStr(),
+      note: opts.note ?? 'Ajuste de saldo',
+      createdAt: prev?.createdAt ?? Date.now(),
+    })
   })
   await checkIn(acc.userId)
+}
+
+/**
+ * "Ya lo tenía de antes → Ajustar": iguala la cuenta al saldo del banco con un ajuste de id fijo
+ * (`adj_<cuenta>_<SMS>`), así dos teléfonos que ajustan el mismo saldo no lo duplican. No cambia "Te queda".
+ */
+export async function reconcileToBank(userId: string, acc: Account, check: BankCheck) {
+  if (acc.userId !== userId) return
+  // Se recalcula con lo guardado: un doble toque (o una tarjeta vieja) no ajusta dos veces
+  const all = await db.transactions.where('userId').equals(userId).toArray()
+  const fresh = bankCheck(
+    acc,
+    all.filter(isMovement),
+    all.filter((t) => t.checkpoint),
+  )
+  if (!fresh || fresh.matches || fresh.at.key !== check.at.key) return
+  await adjustBalance(acc, fresh.racha, fresh.bank, { id: reconcileId(acc.id, fresh), date: fresh.at.date, note: 'Ajuste con tu banco' })
 }

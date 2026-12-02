@@ -139,6 +139,16 @@ const cat = (id: string, name: string): CustomCategory => ({ id, name, emoji: '�
   ok(same.currency === 'USD' && same.monthlyIncome === 1000 && same.dailyLimit === 10, 'misma moneda nueva en los dos: se mezcla campo por campo')
 }
 
+// --- Días sin gastos confirmados ("Hoy no gasté nada" / "Nada, de verdad") ------------------------
+{
+  const b = { ...base, noSpendDays: ['2026-11-01'] }
+  const m = mergeProfile(b, { ...b, noSpendDays: ['2026-11-01', '2026-11-03'] }, { ...b, noSpendDays: ['2026-11-01', '2026-11-02'] })
+  ok(J(m.noSpendDays) === J(['2026-11-01', '2026-11-02', '2026-11-03']), 'noSpendDays: unión ordenada de los dos lados')
+  const m2 = mergeProfile(base, { ...base }, { ...base, noSpendDays: ['2026-11-05'] })
+  ok(J(m2.noSpendDays) === J(['2026-11-05']), 'noSpendDays: un lado sin la lista no borra la del otro')
+  ok(mergeProfile(base, base, base).noSpendDays === undefined, 'noSpendDays: si nadie la tiene, no aparece')
+}
+
 if (failures) {
   console.log(`${failures} FALLARON`)
   process.exit(1)

@@ -34,8 +34,8 @@ async function makeStore(opts: { profile?: Record<string, unknown> | null; accou
         }
   if (profile) docs.set(key(UID, 'profile', UID), { data: profile, deleted: false })
   for (const a of opts.accounts ?? [
-    { id: 'cash', userId: UID, name: 'Efectivo', currency: 'QAR', isPrimary: true, archived: false },
-    { id: 'cur', userId: UID, name: 'Corriente', currency: 'QAR', isPrimary: false, archived: false },
+    { id: 'cash', userId: UID, name: 'Efectivo', type: 'efectivo', currency: 'QAR', isPrimary: true, archived: false },
+    { id: 'cur', userId: UID, name: 'Corriente', type: 'banco', currency: 'QAR', isPrimary: false, archived: false },
   ])
     docs.set(key(UID, 'account', a.id as string), { data: a, deleted: false })
 
@@ -80,6 +80,7 @@ const NOW = 1_800_000_000_000
   ok(tx?.date === '2026-11-30' && tx?.note === 'The Market Hall', 'tarjeta: fecha y nota')
   ok(tx?.source === 'sms' && tx?.createdAt === NOW && tx?.userId === UID, 'tarjeta: source sms, createdAt, userId')
   ok(tx?.bankBalance === 13044.68, 'tarjeta: guarda el saldo del banco')
+  ok(JSON.stringify(tx?.bankBalances) === '{"current":13044.68}' && tx?.bankKind === 'current' && tx?.time === '20:25', `tarjeta: bankBalances, bankKind y hora (${JSON.stringify(tx)})`)
 
   const again = await ingest({ token: TOKEN, text: CARD }, s, NOW + 5000)
   ok(again.status === 200 && again.body.status === 'duplicate', 'mismo SMS otra vez: duplicate, no crea otro')
@@ -99,9 +100,60 @@ const NOW = 1_800_000_000_000
   const c = s.get(cr.body.id!)
   ok(c?.type === 'ingreso' && c?.amount === 75 && c?.categoryId === 'otros_i', 'abono de otra persona: ingreso 75, Otros')
 
+  ok(t?.bankKind === 'saving' && JSON.stringify(t?.bankBalances) === '{"saving":14500}', 'salario: el saldo es de la cuenta de ahorro')
+
   const own = await ingest({ token: TOKEN, text: OWN }, s, NOW)
-  ok(own.status === 200 && own.body.status === 'ignored', 'traspaso entre mis cuentas: ignorado')
-  ok([...s.docs.keys()].filter((k) => k.includes('|transaction|')).length === 2, 'solo quedan salario y abono')
+  ok(own.status === 200 && own.body.status === 'ignored' && !!own.body.id, 'traspaso entre mis cuentas: sin notificación, pero guarda un punto de control')
+  const cp = s.get(own.body.id!)
+  ok(cp?.checkpoint === true && cp?.type === 'ajuste' && cp?.amount === 0 && cp?.accountId === 'cur', `punto de control: ajuste de 0, sin efecto (${JSON.stringify(cp)})`)
+  ok(JSON.stringify(cp?.bankBalances) === '{"saving":0,"current":14658.92}' && cp?.bankKind === 'saving' && cp?.time === '17:56' && cp?.date === '2026-11-25', 'punto de control: los dos saldos, fecha y hora')
+  ok(cp?.categoryId === undefined && cp?.pending === undefined, 'punto de control: sin categoría ni "por revisar"')
+  const again = await ingest({ token: TOKEN, text: OWN }, s, NOW + 1000)
+  ok(again.body.status === 'duplicate', 'el mismo traspaso dos veces: duplicado')
+  ok([...s.docs.keys()].filter((k) => k.includes('|transaction|')).length === 3, 'salario, abono y un punto de control')
+}
+{
+  // Traspaso propio con ref sin emparejar y varias cuentas: no se sabe de quién es el saldo → no se guarda nada
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', smsCapture: { ownerNames: ['Willintong Ramirez Rodriguez'] } } })
+  const r = await ingest({ token: TOKEN, text: OWN }, s, NOW)
+  ok(r.body.status === 'ignored' && !r.body.id && [...s.docs.keys()].every((k) => !k.includes('|transaction|')), 'traspaso propio sin emparejar: ignorado, sin punto de control')
+}
+
+// --- Saldos del banco: cuándo se guardan ---
+{
+  // Ref sin emparejar → cae en la cuenta principal (efectivo): ese saldo no es de ella
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', smsCapture: {} } })
+  const r = await ingest({ token: TOKEN, text: CARD }, s, NOW)
+  const tx = s.get(r.body.id!)
+  ok(tx?.accountId === 'cash' && tx?.bankBalance === undefined && tx?.bankBalances === undefined && tx?.bankKind === undefined, 'ref sin emparejar: no guarda saldo del banco')
+}
+{
+  // Una sola cuenta de banco: aunque no esté emparejada, el saldo es de ella
+  const s = await makeStore({
+    profile: { userId: UID, currency: 'QAR', smsCapture: {} },
+    accounts: [
+      { id: 'cbq', userId: UID, name: 'CBQ', type: 'banco', currency: 'QAR', isPrimary: true, archived: false },
+      { id: 'cash', userId: UID, name: 'Efectivo', type: 'efectivo', currency: 'QAR', isPrimary: false, archived: false },
+    ],
+  })
+  const r = await ingest({ token: TOKEN, text: CARD }, s, NOW)
+  ok(s.get(r.body.id!)?.bankBalances !== undefined && s.get(r.body.id!)?.accountId === 'cbq', 'una sola cuenta de banco: guarda el saldo aunque el ref no esté emparejado')
+}
+{
+  // Compra en USD en cuenta QAR: el saldo viene en QAR → se guarda (antes se perdía)
+  const profile = { userId: UID, currency: 'QAR', rates: { USD: 3.64 }, smsCapture: { accounts: { '2693': 'cur' } } }
+  const s = await makeStore({ profile })
+  const r = await ingest({ token: TOKEN, text: CARD.replace('QAR 84.50', 'USD 25.00') }, s, NOW)
+  const tx = s.get(r.body.id!)
+  ok(r.body.status === 'created' && tx?.amount === 91 && tx?.origAmount === 25 && tx?.origCurrency === 'USD', `USD → QAR con la tasa del perfil: 91 (${JSON.stringify(tx)})`)
+  ok(tx?.bankBalance === 13044.68 && (tx?.bankBalances as { current?: number })?.current === 13044.68, 'compra en USD: guarda el saldo (está en QAR, como la cuenta)')
+}
+{
+  // Tarjeta de crédito: no trae saldo de cuenta
+  const s = await makeStore()
+  const r = await ingest({ token: TOKEN, text: CARD.replace('Debit Card', 'Credit Card') }, s, NOW)
+  const tx = s.get(r.body.id!)
+  ok(r.body.status === 'created' && tx?.bankBalances === undefined && tx?.bankBalance === undefined && tx?.bankKind === undefined, 'tarjeta de crédito: movimiento sin saldo del banco')
 }
 
 // --- Cuenta por defecto y categorías aprendidas ---
@@ -129,9 +181,46 @@ const NOW = 1_800_000_000_000
   ok(r.body.message.includes('QAR 84.50'), 'el mensaje muestra el monto original del SMS')
 }
 {
+  // Sin tasa en el perfil ni tasa del día: no se pierde, queda por revisar con monto 0 (no cuenta hasta que lo escribas)
   const s = await makeStore({ profile: { userId: UID, currency: 'COP' }, accounts: [{ id: 'cop', name: 'Bancolombia', currency: 'COP', isPrimary: true }] })
   const r = await ingest({ token: TOKEN, text: CARD }, s, NOW)
-  ok(r.status === 422 && r.body.status === 'error' && /QAR/.test(r.body.message), 'sin tasa QAR: 422 con mensaje claro, no inventa montos')
+  const tx = s.get(r.body.id!)
+  ok(r.status === 201 && r.body.status === 'pending' && /QAR/.test(r.body.message), `sin tasa QAR: por revisar, con mensaje claro (${r.body.message})`)
+  ok(tx?.pending === true && tx?.amount === 0 && tx?.origAmount === 84.5 && tx?.origCurrency === 'QAR' && tx?.smsText === undefined, 'sin tasa: monto 0, guarda el monto original, no inventa montos')
+  const broken = await ingest({ token: TOKEN, text: CARD.replace('84.50', '10.00') }, s, NOW, undefined, async () => {
+    throw new Error('sin red')
+  })
+  ok(broken.body.status === 'pending' && s.get(broken.body.id!)?.amount === 0, 'la tasa del día falla: también por revisar')
+}
+{
+  // Sin tasa en el perfil, con la tasa del día
+  const s = await makeStore({ profile: { userId: UID, currency: 'COP' }, accounts: [{ id: 'cop', name: 'Bancolombia', currency: 'COP', isPrimary: true }] })
+  let asked = ''
+  const r = await ingest({ token: TOKEN, text: CARD }, s, NOW, undefined, async (from, to) => {
+    asked = `${from}→${to}`
+    return 1100
+  })
+  const tx = s.get(r.body.id!)
+  ok(r.body.status === 'created' && asked === 'QAR→COP' && tx?.amount === 92950 && tx?.pending === undefined, `con la tasa del día: registrado directo (${asked}, ${tx?.amount})`)
+  ok(tx?.origAmount === 84.5 && tx?.origCurrency === 'QAR' && tx?.reviewed === undefined, 'tasa del día: guarda el monto original y queda para revisar en "Llegó del banco"')
+}
+{
+  // makeFxLookup: tabla de open.er-api.com (base USD) → cruce; sin red → null
+  const { makeFxLookup } = await import('../supabase/functions/_shared/ingest')
+  let calls = 0
+  const fakeFetch = (async () => {
+    calls++
+    return new Response(JSON.stringify({ result: 'success', rates: { USD: 1, QAR: 3.64, COP: 4004 } }))
+  }) as unknown as typeof fetch
+  const fx = makeFxLookup(fakeFetch)
+  const r1 = await fx('QAR', 'COP')
+  const r2 = await fx('USD', 'QAR')
+  ok(r1 !== null && Math.abs(r1 - 1100) < 1e-9 && r2 === 3.64 && calls === 1, `tasa del día: cruce por USD y una sola descarga (${r1}, ${r2}, ${calls})`)
+  ok((await fx('XXX', 'QAR')) === null, 'moneda desconocida: null')
+  const down = makeFxLookup((async () => {
+    throw new Error('offline')
+  }) as unknown as typeof fetch)
+  ok((await down('USD', 'QAR')) === null, 'sin red: null (no lanza)')
 }
 
 // --- Errores y casos raros ---

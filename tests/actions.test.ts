@@ -4,7 +4,8 @@
  * Ejecutar: esbuild tests/actions.test.ts --bundle --platform=node --outfile=actions.test.mjs --format=esm --external:fake-indexeddb && node actions.test.mjs
  */
 import 'fake-indexeddb/auto'
-import { db, type Profile } from '../src/lib/db'
+import { db, type Account, type Profile } from '../src/lib/db'
+import { bankCheck } from '../src/lib/reconcile'
 import {
   addXp,
   applyFreezes,
@@ -12,7 +13,9 @@ import {
   checkIn,
   dismissStreakLoss,
   discardPendingSms,
+  markNoSpend,
   markReviewed,
+  reconcileToBank,
   repairStreak,
   deleteCustomCategory,
   removeDebtItem,
@@ -308,6 +311,50 @@ async function main() {
     events.length = 0
     await addXp('no-existe', 10)
     ok(events.length === 0, 'Perfil inexistente: no se escribe ni se celebra nada')
+  }
+
+  // --- "Hoy no gasté nada" / "Nada, de verdad" ---------------------------------------------
+  {
+    const id = await newProfile({ checkIns: [] })
+    await checkIn(id, { noSpend: true })
+    await checkIn(id, { noSpend: true })
+    const p = await get(id)
+    ok(p.checkIns?.includes(todayStr()) === true && JSON.stringify(p.noSpendDays) === JSON.stringify([todayStr()]), '"Hoy no gasté nada": cierra el día y lo guarda en noSpendDays (una vez)')
+    const y = addDays(todayStr(), -1)
+    await markNoSpend(id, y)
+    await markNoSpend(id, y)
+    const p2 = await get(id)
+    ok(JSON.stringify(p2.noSpendDays) === JSON.stringify([y, todayStr()]) && !p2.checkIns?.includes(y), '"Nada, de verdad" de ayer: queda en noSpendDays sin cerrar ese día')
+  }
+
+  // --- Cuadrar con el banco -----------------------------------------------------------------
+  {
+    const id = await newProfile({ checkIns: [] })
+    const acc: Account = { id: 'cur-' + id, userId: id, name: 'CBQ', type: 'banco', initialBalance: 0, isPrimary: true, currency: 'QAR', color: '#000', archived: false, createdAt: 0 }
+    await db.accounts.put(acc)
+    const base = { userId: id, accountId: acc.id, source: 'sms' as const }
+    await db.transactions.bulkPut([
+      { ...base, id: 's1-' + id, type: 'ingreso', amount: 14500, date: '2026-11-25', time: '17:32', categoryId: 'salario', bankKind: 'saving', bankBalances: { saving: 14500 }, createdAt: 1 },
+      { ...base, id: 'cp-' + id, type: 'ajuste', amount: 0, date: '2026-11-25', time: '17:56', checkpoint: true, bankKind: 'saving', bankBalances: { saving: 0, current: 14658.92 }, createdAt: 2 },
+      { ...base, id: 's2-' + id, type: 'gasto', amount: 13010, date: '2026-11-30', time: '20:25', categoryId: 'mercado', bankKind: 'current', bankBalances: { current: 1648.92 }, createdAt: 3 },
+    ])
+    const all = await db.transactions.where('userId').equals(id).toArray()
+    const check = bankCheck(acc, all.filter((t) => !t.checkpoint), all.filter((t) => t.checkpoint))!
+    ok(near(check.diff, 158.92, 1e-6), `diferencia con el banco: 158.92 (${check.diff})`)
+    await reconcileToBank(id, acc, check)
+    await reconcileToBank(id, acc, check) // doble toque / tarjeta vieja
+    const adjs = (await db.transactions.where('userId').equals(id).toArray()).filter((t) => t.type === 'ajuste' && !t.checkpoint)
+    ok(adjs.length === 1 && adjs[0].id === `adj_${acc.id}_s2-${id}` && near(adjs[0].amount, 158.92, 1e-6), `un solo ajuste con id fijo de 158.92 (${JSON.stringify(adjs.map((a) => [a.id, a.amount]))})`)
+    const after = await db.transactions.where('userId').equals(id).toArray()
+    ok(bankCheck(acc, after.filter((t) => !t.checkpoint), after.filter((t) => t.checkpoint))!.matches, 'después del ajuste: cuadra')
+  }
+
+  // --- "Por revisar" sin monto (otra moneda sin tasa): "Todo bien" no lo confirma ------------
+  {
+    const id = await newProfile({ checkIns: [] })
+    await db.transactions.put({ id: 'fx-' + id, userId: id, type: 'gasto', amount: 0, accountId: 'a', date: todayStr(), createdAt: 1, source: 'sms', pending: true, origAmount: 25, origCurrency: 'USD' })
+    await markReviewed(id, ['fx-' + id])
+    ok((await db.transactions.get('fx-' + id))?.pending === true, 'pendiente sin monto: sigue por revisar hasta que escribas el monto')
   }
 
   if (failures) {

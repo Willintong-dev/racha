@@ -2,7 +2,7 @@
  * Pruebas del cálculo de la racha (streak.ts) y de los premios que solo valen con racha viva (game.ts).
  * Ejecutar: esbuild tests/streak.test.ts --bundle --platform=node --format=esm --outfile=streak.test.mjs && node streak.test.mjs
  */
-import { computeStreak, flameTier, seedCheckIns, xpMultiplier, daysToNextFreeze } from '../src/lib/streak'
+import { computeStreak, flameTier, quietDays, seedCheckIns, xpMultiplier, daysToNextFreeze } from '../src/lib/streak'
 import { activeLook, isUnlocked, itemById } from '../src/lib/game'
 import { addDays } from '../src/lib/format'
 
@@ -81,6 +81,19 @@ ok(daysToNextFreeze(0) === 7 && daysToNextFreeze(6) === 1 && daysToNextFreeze(7)
   const b = activeLook(look, 5, {}, 0)
   ok(!b.frame && !b.pet && b.hat === 'hat_gorra', 'Racha apagada: se quitan los premios de racha, lo demás se queda')
   ok(!activeLook({ hat: 'hat_corona' }, 3, {}, 0).hat, 'Tampoco se ve algo de un nivel que no tienes')
+}
+
+// --- "Ayer no anotaste nada" (quietDays) -------------------------------------------------------
+{
+  const d = (date: string) => ({ date })
+  const txs = [d(ago(10)), d(ago(2)), d(T)]
+  ok(quietDays(txs, [], T).join() === [ago(1), ago(3)].join(), `Días callados recientes, sin contar hoy, del más reciente (${quietDays(txs, [], T).join()})`)
+  ok(quietDays(txs, [ago(1)], T).join() === ago(3), '"Nada, de verdad" (noSpendDays) ya no pregunta por ese día')
+  ok(quietDays([d(ago(1))], [], T).length === 0, 'Ayer con un movimiento: nada que preguntar')
+  ok(quietDays([d(ago(1))], [], T, 5).length === 0, 'No mira antes de tu primer movimiento')
+  ok(quietDays([], [], T).length === 0, 'Sin movimientos (recién llegas): nada que preguntar')
+  ok(quietDays([d(ago(30))], [], T, 3, ago(1)).join() === ago(1), 'No mira antes de `since` (tu primer día en la app)')
+  ok(quietDays([d(ago(30))], [], T, 2).join() === [ago(1), ago(2)].join(), 'n limita cuántos días mira')
 }
 
 if (failures) {

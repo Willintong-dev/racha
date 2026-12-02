@@ -9,7 +9,8 @@
  *      "Your salary has been credited to your SAV1 for QAR 14,500.00 at 17:32, 25-Nov-26 from November payroll Balance: QAR 14,500.00"
  *  - Abono / débito de cuenta de otra persona → ingreso / gasto
  *      "Current Acc xxx40113001 credited with QAR 75.00 for Transfer Credit ref NOMBRE at 23:24, 29-Nov-26 Current Acc Bal: QAR 13,241.76"
- *  - Abono / débito cuyo ref es el titular (mover plata entre tus cuentas) → se OMITE (null)
+ *  - Abono / débito cuyo ref es el titular (mover plata entre tus cuentas) → no es gasto ni ingreso: queda como
+ *    "punto de control" (kind 'checkpoint') solo para guardar los saldos que trae (parseBankSms → null)
  *      "Saving Acc xxx40113101 debited with QAR 14,500.00 for Transfer ref TU NOMBRE at 17:56, 25-Nov-26 ..."
  *  - Rechazos / OTP → se omiten.
  *  - Cheque cobrado / depositado → gasto / ingreso (el SMS no trae fecha: se usa el día en que llega)
@@ -19,6 +20,12 @@
  */
 
 export type AccountKind = 'card' | 'current' | 'saving'
+
+/**
+ * Cuenta del banco a la que pertenece un saldo. La tarjeta débito descuenta de la corriente ('current');
+ * la tarjeta de crédito no tiene saldo de cuenta (su SMS no guarda saldo).
+ */
+export type BankKind = 'current' | 'saving'
 
 /**
  * Cómo identifica el SMS la cuenta: "2693" (tarjeta), "3001" (últimos 4 de la cuenta), "SAV1" (alias del banco).
@@ -46,8 +53,12 @@ export interface ParsedSms {
   date: string
   /** HH:MM */
   time?: string
-  /** Saldos que reporta el banco después del movimiento, por tipo de cuenta (para avisar si Racha no cuadra) */
-  balances: Partial<Record<AccountKind, number>>
+  /** Saldos que reporta el banco después del movimiento, por cuenta del banco (para avisar si Racha no cuadra) */
+  balances: Partial<Record<BankKind, number>>
+  /** Moneda en que el banco reporta los saldos (puede no ser la del movimiento: compra en USD, saldo en QAR) */
+  balanceCurrency?: string
+  /** Cuenta del banco que movió el SMS (tarjeta débito → 'current'). undefined = tarjeta de crédito. */
+  bankKind?: BankKind
   /** Qué parser lo reconoció */
   parser: string
   /** Clave para no registrar dos veces el mismo movimiento */
@@ -127,22 +138,36 @@ const norm = (s: string) =>
 
 const kindOf = (s: string): AccountKind => (/^sav/i.test(s) ? 'saving' : /^cur/i.test(s) ? 'current' : 'card')
 
-/** "Saving Acc Bal: QAR 0.00, Current Acc Bal: QAR 14,658.92" / "Balance: QAR 13,044.68" */
-function readBalances(text: string, fallback: AccountKind): Partial<Record<AccountKind, number>> {
-  const out: Partial<Record<AccountKind, number>> = {}
-  for (const m of text.matchAll(/(Current|Savings?)\s+Acc(?:ount)?\s+Bal(?:ance)?:?\s*[A-Z]{3}\s*([\d.,]+)/gi)) {
-    const v = parseSmsAmount(m[2])
-    if (Number.isFinite(v)) out[kindOf(m[1])] = v
+/** Cuenta del banco de un tipo de cuenta del SMS: la tarjeta débito descuenta de la corriente */
+export const bankKindOf = (k: AccountKind): BankKind => (k === 'saving' ? 'saving' : 'current')
+
+/**
+ * "Saving Acc Bal: QAR 0.00, Current Acc Bal: QAR 14,658.92" / "Balance: QAR 13,044.68".
+ * Sin etiqueta de cuenta, el saldo es de `fallback` (la cuenta que movió el SMS). Devuelve también la moneda del saldo.
+ */
+function readBalances(text: string, fallback: BankKind): Pick<ParsedSms, 'balances' | 'balanceCurrency'> {
+  const balances: Partial<Record<BankKind, number>> = {}
+  let currency: string | undefined
+  for (const m of text.matchAll(/(Current|Savings?)\s+Acc(?:ount)?\s+Bal(?:ance)?:?\s*([A-Z]{3})\s*([\d.,]+)/gi)) {
+    const v = parseSmsAmount(m[3])
+    if (Number.isFinite(v)) {
+      balances[bankKindOf(kindOf(m[1]))] = v
+      currency ??= m[2].toUpperCase()
+    }
   }
-  if (!Object.keys(out).length) {
-    const m = /\bBalance:?\s*[A-Z]{3}\s*([\d.,]+)/i.exec(text)
-    const v = m ? parseSmsAmount(m[1]) : NaN
-    if (Number.isFinite(v)) out[fallback] = v
+  if (!Object.keys(balances).length) {
+    const m = /\bBalance:?\s*([A-Z]{3})\s*([\d.,]+)/i.exec(text)
+    const v = m ? parseSmsAmount(m[2]) : NaN
+    if (m && Number.isFinite(v)) {
+      balances[fallback] = v
+      currency = m[1].toUpperCase()
+    }
   }
-  return out
+  return currency ? { balances, balanceCurrency: currency } : { balances }
 }
 
-type Draft = Omit<ParsedSms, 'parser' | 'dedupKey'>
+/** `own` = plata movida entre tus propias cuentas (se registra como punto de control, no como movimiento) */
+type Draft = Omit<ParsedSms, 'parser' | 'dedupKey'> & { own?: boolean }
 
 interface Parser {
   name: string
@@ -157,23 +182,25 @@ const PARSERS: Parser[] = [
   {
     // Debit Card **2693 was used for QAR 84.50 at THE MARKET HALL at 20:25 30-Nov-26 Balance: QAR 13,044.68
     name: 'card-used',
-    re: new RegExp(String.raw`(?:Debit|Credit)\s+Card\s+\*+(\d{4})\s+was\s+used\s+for\s+([A-Z]{3})\s*([\d.,]+)\s+at\s+([\s\S]+?)\s+at\s+(\d{1,2}:\d{2}),?\s+` + DATE, 'i'),
+    re: new RegExp(String.raw`(Debit|Credit)\s+Card\s+\*+(\d{4})\s+was\s+used\s+for\s+([A-Z]{3})\s*([\d.,]+)\s+at\s+([\s\S]+?)\s+at\s+(\d{1,2}:\d{2}),?\s+` + DATE, 'i'),
     map(m, text) {
-      const date = parseSmsDate(m[6])
-      const amount = parseSmsAmount(m[3])
+      const date = parseSmsDate(m[7])
+      const amount = parseSmsAmount(m[4])
       if (!date || !(amount > 0)) return null
-      const counterparty = cleanName(m[4])
+      const counterparty = cleanName(m[5])
+      // Débito: el saldo es el de la cuenta corriente. Crédito: lo que trae es cupo de la tarjeta, no saldo de cuenta.
+      const debit = /^debit$/i.test(m[1])
       return {
         type: 'gasto',
         amount,
-        currency: m[2].toUpperCase(),
-        account: { kind: 'card', ref: m[1] },
+        currency: m[3].toUpperCase(),
+        account: { kind: 'card', ref: m[2] },
         counterparty,
         hint: 'compra',
         note: counterparty,
         date,
-        time: m[5].padStart(5, '0'),
-        balances: readBalances(text, 'card'),
+        time: m[6].padStart(5, '0'),
+        ...(debit ? { bankKind: 'current' as const, ...readBalances(text, 'current') } : { balances: {} }),
       }
     },
   },
@@ -197,7 +224,8 @@ const PARSERS: Parser[] = [
         note: source ? `Salario · ${source}` : 'Salario',
         date,
         time: m[4].padStart(5, '0'),
-        balances: readBalances(text, kind),
+        bankKind: bankKindOf(kind),
+        ...readBalances(text, bankKindOf(kind)),
       }
     },
   },
@@ -207,8 +235,8 @@ const PARSERS: Parser[] = [
     name: 'account-movement',
     re: new RegExp(String.raw`(Current|Savings?)\s+Acc(?:ount)?\s+x*(\d{4,})\s+(credited|debited)\s+with\s+([A-Z]{3})\s*([\d.,]+)\s+for\s+([\s\S]+?)\s+ref\s+([\s\S]+?)\s+at\s+(\d{1,2}:\d{2}),?\s+` + DATE, 'i'),
     map(m, text, owners) {
-      // Plata movida entre tus propias cuentas: no es gasto ni ingreso → se omite
-      if (owners.includes(norm(m[7]))) return null
+      // Plata movida entre tus propias cuentas: no es gasto ni ingreso → punto de control (solo sus saldos)
+      const own = owners.includes(norm(m[7]))
       const date = parseSmsDate(m[9])
       const amount = parseSmsAmount(m[5])
       if (!date || !(amount > 0)) return null
@@ -223,10 +251,16 @@ const PARSERS: Parser[] = [
         account: { kind, ref: m[2].slice(-4) },
         counterparty,
         hint: 'transferencia',
-        note: /transfer/i.test(purpose) ? `${credited ? 'Transferencia de' : 'Transferencia a'} ${counterparty}` : `${purpose} · ${counterparty}`,
+        note: own
+          ? 'Entre tus cuentas'
+          : /transfer/i.test(purpose)
+            ? `${credited ? 'Transferencia de' : 'Transferencia a'} ${counterparty}`
+            : `${purpose} · ${counterparty}`,
         date,
         time: m[8].padStart(5, '0'),
-        balances: readBalances(text, kind),
+        bankKind: bankKindOf(kind),
+        ...readBalances(text, bankKindOf(kind)),
+        ...(own ? { own: true } : {}),
       }
     },
   },
@@ -249,7 +283,8 @@ const PARSERS: Parser[] = [
         hint: 'transferencia',
         note: counterparty,
         date: findSmsDate(text) ?? '',
-        balances: readBalances(text, kind),
+        bankKind: bankKindOf(kind),
+        ...readBalances(text, bankKindOf(kind)),
       }
     },
   },
@@ -268,10 +303,16 @@ export function fnv64(s: string) {
 /**
  * Qué es un SMS para Racha:
  * - 'parsed': un formato conocido con un movimiento.
- * - 'ignored': no se registra a propósito (rechazo, OTP, plata entre tus cuentas).
+ * - 'checkpoint': plata entre tus cuentas. No es gasto ni ingreso, pero trae los saldos del banco: se guarda como
+ *   punto de control (sin efecto en saldos) para comparar Racha con el banco.
+ * - 'ignored': no se registra a propósito (rechazo, OTP).
  * - 'unknown': ningún formato conocido lo reconoce (otro banco): lo intentan las plantillas aprendidas y la IA.
  */
-export type Recognized = { kind: 'parsed'; sms: ParsedSms } | { kind: 'ignored' } | { kind: 'unknown' }
+export type Recognized =
+  | { kind: 'parsed'; sms: ParsedSms }
+  | { kind: 'checkpoint'; sms: ParsedSms }
+  | { kind: 'ignored' }
+  | { kind: 'unknown' }
 
 export function recognizeBankSms(text: string, opts: ParseOpts = {}): Recognized {
   const t = text.replace(/\r/g, '').trim()
@@ -281,15 +322,16 @@ export function recognizeBankSms(text: string, opts: ParseOpts = {}): Recognized
     const m = p.re.exec(t)
     if (!m) continue
     // Un formato reconocido decide: si lo omite, no se prueba con los demás
-    const r = p.map(m, t, owners)
-    if (!r) return { kind: 'ignored' }
+    const d = p.map(m, t, owners)
+    if (!d) return { kind: 'ignored' }
+    const { own, ...r } = d
     const key = [r.type, r.account.kind, r.account.ref, r.amount, r.currency, r.counterparty.toLowerCase(), r.date, r.time ?? '']
-    return { kind: 'parsed', sms: { ...r, parser: p.name, dedupKey: fnv64(key.join('|')) } }
+    return { kind: own ? 'checkpoint' : 'parsed', sms: { ...r, parser: p.name, dedupKey: fnv64(key.join('|')) } }
   }
   return { kind: 'unknown' }
 }
 
-/** null = no se registra nada: no es un movimiento reconocible, es un rechazo/OTP, o es plata entre tus cuentas. */
+/** null = no es un movimiento: no es reconocible, es un rechazo/OTP, o es plata entre tus cuentas (punto de control). */
 export function parseBankSms(text: string, opts: ParseOpts = {}): ParsedSms | null {
   const r = recognizeBankSms(text, opts)
   return r.kind === 'parsed' ? r.sms : null

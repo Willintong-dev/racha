@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useData } from '../lib/data'
 import { monthBalance, savingLabel, type MonthStatus } from '../lib/finance'
+import { carriedOver } from '../lib/reconcile'
 import { money, parseDate, todayStr } from '../lib/format'
 import { AnimatedMoney } from './ui'
 
@@ -18,12 +19,17 @@ const shortDate = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'n
 
 /** "Este mes" (de día de pago a día de pago): cuánto te queda para el día a día y si vas a buen ritmo. */
 export function MonthCard() {
-  const { profile, debts, txs, toMain, convert } = useData()
+  const { profile, debts, txs, toMain, convert, accounts, checkpoints, balances, main } = useData()
   const navigate = useNavigate()
   const reduce = useReducedMotion()
   const [open, setOpen] = useState(false)
   const today = todayStr()
   const b = useMemo(() => monthBalance({ profile, debts, txs, toMain, convert, today }), [profile, debts, txs, toMain, convert, today])
+  // Cuentas ajustadas o con saldo del banco: cuánto de lo que hay venía de antes del periodo (no es de este mes)
+  const carried = useMemo(
+    () => (b ? carriedOver({ accounts, txs, checkpoints, balances, main, periodStart: b.period.start }) : []),
+    [b, accounts, txs, checkpoints, balances, main],
+  )
 
   if (!b) {
     return (
@@ -162,6 +168,12 @@ export function MonthCard() {
                 Límite de hoy: <b className="text-ink">{money(b.todayLimit)}</b>. Se recalcula cada mañana con lo que te queda: si un día gastas menos, los
                 siguientes suben; si te pasas, bajan.
               </p>
+              {carried.map((c) => (
+                <p key={c.id} className="mt-1 text-muted">
+                  🏦 {c.where} hay <b className="text-ink">{money(c.total)}</b>: <b className="text-ink">{money(c.before)}</b> venían de antes del{' '}
+                  {shortDate(b.period.start)} y no cuentan en “Te queda”.
+                </p>
+              ))}
               {!b.salaryArrived && (
                 <p className="mt-1 text-muted">
                   Ingresos registrados: <b className="text-ink">{money(b.incomeReceived)}</b>. Mientras no llega el sueldo, contamos con tu ingreso mensual de{' '}

@@ -22,6 +22,9 @@ export function missingRates(accounts: Account[], main: string, rates?: Record<s
   return [...new Set(accounts.filter((a) => !a.archived && !rateOf(a.currency, main, rates)).map((a) => a.currency))]
 }
 
+/** ¿Cuenta como movimiento? No: los "por revisar" (hasta confirmarlos) ni los puntos de control del banco. */
+export const isMovement = (t: Pick<Transaction, 'pending' | 'checkpoint'>) => !t.pending && !t.checkpoint
+
 /** Efecto de un movimiento sobre el saldo de una cuenta. */
 export function txEffect(tx: Transaction, accountId: string) {
   switch (tx.type) {

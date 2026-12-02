@@ -103,6 +103,37 @@ export const flameTier = (days: number): FlameTier => (days >= 100 ? 'morado' : 
 export const daysToNextFreeze = (current: number) => FREEZE_EVERY - (current % FREEZE_EVERY)
 
 /**
+ * Días "callados": de los últimos `n` días (sin contar hoy), los que no tienen NINGÚN movimiento con esa fecha
+ * (a mano o por SMS) y que no confirmaste como "no gasté nada" (`noSpendDays`). No mira antes de tu primer
+ * movimiento (ni antes de `since`, p. ej. tu primer día en la app). Del más reciente al más antiguo.
+ * Sirve para preguntar "Ayer no anotaste nada. ¿Seguro que no gastaste?".
+ */
+export function quietDays(
+  txs: Pick<Transaction, 'date'>[],
+  noSpendDays: string[] | undefined,
+  today = todayStr(),
+  n = 3,
+  since?: string,
+): string[] {
+  if (!txs.length) return []
+  const withTx = new Set<string>()
+  let first = txs[0].date
+  for (const t of txs) {
+    withTx.add(t.date)
+    if (t.date < first) first = t.date
+  }
+  if (since && since > first) first = since
+  const confirmed = new Set(noSpendDays ?? [])
+  const out: string[] = []
+  for (let i = 1; i <= n; i++) {
+    const d = addDays(today, -i)
+    if (d < first) break
+    if (!withTx.has(d) && !confirmed.has(d)) out.push(d)
+  }
+  return out
+}
+
+/**
  * Migración: días en que el usuario ya usaba la app antes de este sistema = días en que registró algo
  * a mano (fecha de creación, no la del movimiento). Los SMS no cuentan.
  */

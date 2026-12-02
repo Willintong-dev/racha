@@ -17,6 +17,7 @@ import { SavingsAskCard } from '../components/SavingsCard'
 import { BudgetsCard } from '../components/BudgetsCard'
 import { OthersCard } from '../components/OthersCard'
 import { CloseDayCard } from '../components/CloseDay'
+import { BankCheckCard } from '../components/BankCheckCard'
 import { FEATURES } from '../lib/features'
 import { Flame, TIERS } from '../components/Flame'
 import { flameTier } from '../lib/streak'
@@ -64,6 +65,9 @@ export function Home() {
       <CloseDayCard />
 
       <BalanceCarousel accounts={accounts.filter((a) => !a.archived)} balances={balances} />
+
+      {/* ¿Racha cuadra con el último saldo que mandó el banco? */}
+      <BankCheckCard />
 
       {/* Gasto de hoy vs límite */}
       {todayLimit !== undefined ? (

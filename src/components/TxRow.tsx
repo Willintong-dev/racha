@@ -100,7 +100,10 @@ export function TxRow({ tx }: { tx: Transaction }) {
           {v.sub}
         </p>
       </div>
-      <p className={`shrink-0 font-extrabold tabular-nums ${v.tone}`}>{v.amount}</p>
+      <p className={`shrink-0 font-extrabold tabular-nums ${v.tone}`}>
+        {/* SMS en otra moneda sin tasa: aún sin monto en la moneda de la cuenta, se ve el del banco */}
+        {tx.origCurrency && tx.origAmount !== undefined && !(tx.amount > 0) ? money(tx.origAmount, { currency: tx.origCurrency }) : v.amount}
+      </p>
     </div>
   )
 }

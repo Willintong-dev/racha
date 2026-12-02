@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useData } from '../lib/data'
-import { money } from '../lib/format'
+import { addDays, money, todayStr } from '../lib/format'
 import { onOpenReview, takeOpenReview } from '../lib/openReview'
-import { checkIn, discardPendingSms, markReviewed } from '../lib/actions'
+import { checkIn, discardPendingSms, markNoSpend, markReviewed } from '../lib/actions'
+import { quietDays } from '../lib/streak'
 import { Flame } from './Flame'
 import { useQuickAdd } from './QuickAdd'
 import { TxRow } from './TxRow'
@@ -17,7 +18,7 @@ const REVIEW_WINDOW_MS = 3 * 24 * 3600 * 1000
  * Se cierra revisando los movimientos que llegaron por SMS, registrando algo o con "Hoy no gasté nada".
  */
 export function CloseDayCard() {
-  const { userId, txs, streak, pendingSms, currencyOf } = useData()
+  const { userId, txs, streak, pendingSms, currencyOf, profile } = useData()
   const quickAdd = useQuickAdd()
   const [busy, setBusy] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -30,6 +31,14 @@ export function CloseDayCard() {
   // Primero los de bancos nuevos ("por revisar": no cuentan hasta confirmarlos), luego los automáticos sin revisar
   const pending = [...pendingSms, ...txs.filter((t) => t.source === 'sms' && !t.reviewed && t.createdAt >= since)]
   const hasNew = pendingSms.length > 0
+  // "Ayer no anotaste nada": solo por ayer (el día callado más reciente), y no antes de tu primer día en la app
+  const today = todayStr()
+  const yesterday = addDays(today, -1)
+  const quiet = useMemo(
+    () => quietDays([...txs, ...pendingSms], profile.noSpendDays, today, 3, profile.checkIns?.[0]),
+    [txs, pendingSms, profile.noSpendDays, profile.checkIns, today],
+  )
+  const quietYesterday = quiet[0] === yesterday
 
   const run = async (fn: () => Promise<void>) => {
     if (busy) return
@@ -61,13 +70,51 @@ export function CloseDayCard() {
           <span className="min-w-0 flex-1 text-sm">
             <b>
               {pendingSms.length} SMS por revisar
-              {pendingSms.length === 1 ? ` · ${money(pendingSms[0].amount, { currency: currencyOf(pendingSms[0].accountId) })}` : ''}
+              {pendingSms.length === 1
+                ? ` · ${
+                    pendingSms[0].amount > 0 || !pendingSms[0].origCurrency
+                      ? money(pendingSms[0].amount, { currency: currencyOf(pendingSms[0].accountId) })
+                      : money(pendingSms[0].origAmount ?? 0, { currency: pendingSms[0].origCurrency })
+                  }`
+                : ''}
             </b>
             <span className="block text-muted">No cuenta en tus saldos hasta que lo confirmes</span>
           </span>
           <span className="shrink-0 rounded-xl bg-warn px-3 py-1.5 text-xs font-black text-black">Revisar</span>
         </motion.button>
       )}
+
+      <AnimatePresence initial={false}>
+        {quietYesterday && (
+          <motion.div
+            key="quiet"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, height: 0, marginTop: 0 }}
+            className="mt-4 overflow-hidden rounded-3xl bg-card p-4"
+          >
+            <p className="font-black">🤔 Ayer no anotaste nada</p>
+            <p className="text-sm text-muted">¿Seguro que no gastaste? (efectivo, taxi, propinas)</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => quickAdd({ mode: 'gasto', date: yesterday })}
+                className="grad rounded-xl px-4 py-2 text-sm font-extrabold text-white"
+              >
+                + Agregar gasto de ayer
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => run(() => markNoSpend(userId, yesterday))}
+                className="rounded-xl bg-card2 px-4 py-2 text-sm font-extrabold disabled:opacity-50"
+              >
+                Nada, de verdad
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence initial={false}>
         {!streak.todayDone ? (
@@ -107,7 +154,7 @@ export function CloseDayCard() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => run(() => checkIn(userId))}
+                onClick={() => run(() => checkIn(userId, { noSpend: true }))}
                 className="rounded-xl bg-card2 px-4 py-2 text-sm font-extrabold disabled:opacity-50"
               >
                 🙌 Hoy no gasté nada
@@ -137,10 +184,15 @@ export function CloseDayCard() {
 
       <Sheet open={reviewOpen && pending.length > 0} onClose={() => setReviewOpen(false)} title="Llegó del banco">
         <p className="-mt-1 mb-3 text-sm text-muted">Toca uno para cambiar la categoría o el monto. Si todo está bien, confírmalos de una.</p>
-        {hasNew && (
+        {pendingSms.some((t) => t.smsText) && (
           <p className="mb-3 rounded-2xl bg-warn/10 px-3 py-2 text-xs text-warn">
             🕓 <b>Banco nuevo:</b> Racha lo entendió por su cuenta. Revísalo; al confirmarlo aprende el formato y los siguientes entran solos. Si no
             es un movimiento, tócale la ✕.
+          </p>
+        )}
+        {pendingSms.some((t) => !(t.amount > 0)) && (
+          <p className="mb-3 rounded-2xl bg-warn/10 px-3 py-2 text-xs text-warn">
+            💱 <b>Otra moneda:</b> no supimos la tasa del día. Tócalo y escribe cuánto fue en la moneda de tu cuenta.
           </p>
         )}
         <div className="overflow-hidden rounded-3xl bg-card2">

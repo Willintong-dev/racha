@@ -18,6 +18,10 @@ export interface QuickAddOptions {
   fromId?: string
   toId?: string
   edit?: Transaction
+  /** Monto con el que abre (p. ej. la diferencia con el banco) */
+  amount?: number
+  /** Fecha con la que abre (YYYY-MM-DD; p. ej. "Agregar gasto de ayer") */
+  date?: string
 }
 
 const Ctx = createContext<(o?: QuickAddOptions) => void>(() => {})
@@ -71,7 +75,7 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
   const [mode, setMode] = useState<Mode>(
     e ? (e.type === 'ingreso' || e.type === 'transferencia' ? e.type : 'gasto') : (opts.mode ?? 'gasto'),
   )
-  const [amount, setAmount] = useState(e ? String(e.amount) : '')
+  const [amount, setAmount] = useState(e ? (e.amount > 0 ? String(e.amount) : '') : opts.amount && opts.amount > 0 ? String(Math.round(opts.amount * 100) / 100) : '')
   const [toAmount, setToAmount] = useState(e?.toAmount ? String(e.toAmount) : '')
   const [field, setField] = useState<'from' | 'to'>('from')
   // Si la categoría del movimiento ya no existe (se borró), se edita como "Otros"
@@ -82,7 +86,7 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
   const [toAccountId, setToAccountId] = useState(
     e?.toAccountId ?? opts.toId ?? active.find((a) => a.id !== (opts.fromId ?? primary?.id))?.id,
   )
-  const [date, setDate] = useState(e?.date ?? todayStr())
+  const [date, setDate] = useState(e?.date ?? (opts.date && opts.date <= todayStr() ? opts.date : todayStr()))
   const [note, setNote] = useState(e?.note ?? '')
   const [oneOff, setOneOff] = useState(!!e?.oneOff)
   const [showAccounts, setShowAccounts] = useState(false)
@@ -148,12 +152,19 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
       createdAt: e?.createdAt ?? Date.now(),
       // Un movimiento que llegó por SMS sigue marcado como automático aunque se edite
       source: e?.source,
+      // Lo que trajo el SMS del banco (saldos, hora, monto original) se conserva al editar
       bankBalance: e?.bankBalance,
+      bankBalances: e?.bankBalances,
+      bankKind: e?.bankKind,
+      time: e?.time,
+      origAmount: e?.origAmount,
+      origCurrency: e?.origCurrency,
       oneOff: mode === 'gasto' && oneOff ? true : undefined,
     }
     if (!tx.oneOff) delete tx.oneOff
-    if (tx.source === undefined) delete tx.source
-    if (tx.bankBalance === undefined) delete tx.bankBalance
+    for (const k of ['source', 'bankBalance', 'bankBalances', 'bankKind', 'time', 'origAmount', 'origCurrency'] as const) {
+      if (tx[k] === undefined) delete tx[k]
+    }
     await saveTransaction(tx, !e)
     navigator.vibrate?.([10, 40, 20])
     onClose()
@@ -217,6 +228,13 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
     <div className="flex flex-col gap-3">
       {header}
       <ModeTabs mode={mode} onChange={changeMode} />
+
+      {e?.origCurrency && e.origAmount !== undefined && (
+        <p className="-mb-1 text-center text-xs font-bold text-muted">
+          📩 El banco dijo {money(e.origAmount, { currency: e.origCurrency })}
+          {e.amount > 0 ? '' : `: escribe cuánto fue en ${fromCur}`}
+        </p>
+      )}
 
       {/* Monto: desliza → ingreso, ← gasto */}
       {cross ? (

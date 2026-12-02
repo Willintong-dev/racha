@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Account, type Debt, type Profile, type Transaction, type Wardrobe } from './db'
 import { useAuth } from './auth'
-import { computeBalances, fixedCategories, levelFromXp, makeLimitOf, makeToMain, missingRates, overLimitDays, rateOf, variableByDay, type ToMain } from './finance'
+import { computeBalances, fixedCategories, isMovement, levelFromXp, makeLimitOf, makeToMain, missingRates, overLimitDays, rateOf, variableByDay, type ToMain } from './finance'
 import { computeStreak, type Streak } from './streak'
 import { activeLook } from './game'
 import { setMainCurrency, todayStr } from './format'
@@ -13,10 +13,15 @@ interface Data {
   userId: string
   profile: Profile
   accounts: Account[]
-  /** Ordenados del más reciente al más antiguo. SIN los "por revisar" (no cuentan hasta confirmarlos). */
+  /**
+   * Ordenados del más reciente al más antiguo. SIN los "por revisar" (no cuentan hasta confirmarlos) ni los
+   * puntos de control del banco (no son movimientos).
+   */
   txs: Transaction[]
   /** SMS de bancos desconocidos que esperan confirmación (ver Transaction.pending) */
   pendingSms: Transaction[]
+  /** Puntos de control: SMS de plata entre tus cuentas que solo traen los saldos del banco (ver Transaction.checkpoint) */
+  checkpoints: Transaction[]
   /**
    * Todas las deudas, incluidas las liquidadas, con `balance` y `paidOffAt` CALCULADOS a partir de sus pagos
    * (ver debtBalance en debts.ts). Nunca uses el saldo guardado en la base.
@@ -65,8 +70,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         .then((l) => l.sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : a.date < b.date ? 1 : -1))),
     [userId],
   )
-  const txs = useMemo(() => allTxs?.filter((t) => !t.pending), [allTxs])
-  const pendingSms = useMemo(() => allTxs?.filter((t) => t.pending) ?? [], [allTxs])
+  const txs = useMemo(() => allTxs?.filter(isMovement), [allTxs])
+  const pendingSms = useMemo(() => allTxs?.filter((t) => t.pending && !t.checkpoint) ?? [], [allTxs])
+  const checkpoints = useMemo(() => allTxs?.filter((t) => t.checkpoint) ?? [], [allTxs])
   const debts = useMemo(() => rawDebts && txs && withBalances(rawDebts, txs), [rawDebts, txs])
   const balances = useMemo(() => computeBalances(accounts ?? [], txs ?? []), [accounts, txs])
   const main = profile?.currency ?? 'COP'
@@ -101,7 +107,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   setMainCurrency(main)
 
   return (
-    <Ctx.Provider value={{ userId, profile, accounts, txs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, overDays, limitOf, look, level, pendingSms }}>
+    <Ctx.Provider value={{ userId, profile, accounts, txs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, overDays, limitOf, look, level, pendingSms, checkpoints }}>
       {children}
     </Ctx.Provider>
   )

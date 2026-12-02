@@ -198,6 +198,16 @@ ok(b.remaining === 0 && b.status !== 'rojo', 'gastar exactamente lo que hay → 
   ok(near(r.duePending, 462), `por pagar: internet 400 + suscripciones 62 = 462 (${r.duePending})`)
   ok(r.due.find((d) => d.id === 'a')!.paid && near(r.due.find((d) => d.id === 'a')!.paidAmount!, 7072), 'arriendo pagado con el cheque de 7.072')
   ok(r.todayLimit === Math.floor(1490.01 / 23), `límite de hoy = 1.490 / 23 días = ${Math.floor(1490.01 / 23)} (${r.todayLimit})`)
+
+  // Cuadrar con el banco (los 158.92 que ya había) y los puntos de control del banco NO cambian "Te queda"
+  const withBank = [
+    ...real,
+    tx('ajuste', 0, '2026-11-25', { checkpoint: true, source: 'sms', bankKind: 'saving', bankBalances: { saving: 0, current: 14658.92 } }),
+    tx('ajuste', 158.92, '2026-12-02', { id: 'adj_cop_x', note: 'Ajuste con tu banco' }),
+  ]
+  const r2 = monthBalance({ profile: P, debts: [], txs: withBank, toMain, convert, today: '2026-12-02' })!
+  ok(near(r2.remaining, r.remaining) && near(r2.incomeUsed, r.incomeUsed) && near(r2.totalOut, r.totalOut), `ajuste y punto de control: te queda sigue en ${r.remaining} (${r2.remaining})`)
+  ok(r2.todayLimit === r.todayLimit && r2.status === r.status, 'ajuste y punto de control: mismo límite de hoy y estado')
 }
 
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')

@@ -13,11 +13,14 @@
  * (ver supabase/config.toml) y se autentica con el token. Escribe con service_role.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { ingest, MAX_TEXT, RateLimited, type IngestStore } from '../_shared/ingest.ts'
+import { ingest, makeFxLookup, MAX_TEXT, RateLimited, type IngestStore } from '../_shared/ingest.ts'
 import { makeSmsAi } from './ai.ts'
 
 /** IA para SMS de bancos desconocidos (solo si está el secreto ANTHROPIC_API_KEY) */
 const ai = makeSmsAi(Deno.env.get('ANTHROPIC_API_KEY'))
+
+/** Tasa del día para SMS en otra moneda cuando el perfil no tiene esa tasa (open.er-api.com, 4 s máx.) */
+const fx = makeFxLookup()
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -66,7 +69,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const r = await ingest({ token, text }, store, Date.now(), ai)
+    const r = await ingest({ token, text }, store, Date.now(), ai, fx)
     return json(r.status, r.body)
   } catch (e) {
     console.error('[ingest-sms]', e)

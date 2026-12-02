@@ -193,6 +193,28 @@ function confirmedCopy(t: Transaction): Transaction {
   return out
 }
 
+/**
+ * Última carga en bloque ("Cargar SMS del mes"): los movimientos de SMS que se guardaron juntos (mismo `createdAt`,
+ * dos o más; los que llegan solos uno por uno tienen cada uno su hora). undefined si no hay.
+ */
+export async function lastSmsImport(userId: string): Promise<{ at: number; ids: string[] } | undefined> {
+  const sms = await db.transactions
+    .where('userId')
+    .equals(userId)
+    .filter((t) => t.source === 'sms')
+    .toArray()
+  const byAt = new Map<number, string[]>()
+  for (const t of sms) byAt.set(t.createdAt, [...(byAt.get(t.createdAt) ?? []), t.id])
+  let best: { at: number; ids: string[] } | undefined
+  for (const [at, ids] of byAt) if (ids.length >= 2 && (!best || at > best.at)) best = { at, ids }
+  return best
+}
+
+/** Deshace una carga en bloque: borra esos movimientos (si se vuelven a cargar, salen como "ya estaban"). */
+export async function undoSmsImport(ids: string[]) {
+  await db.transactions.bulkDelete(ids)
+}
+
 /** "No es un movimiento": borra el "por revisar" (el SMS repetido no lo revive, ver ingest-sms). */
 export async function discardPendingSms(id: string) {
   await db.transactions.delete(id)

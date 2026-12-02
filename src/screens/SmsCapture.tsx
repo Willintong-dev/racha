@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Check, Copy, Plus, Trash2 } from 'lucide-react'
 import { useData } from '../lib/data'
 import { useAuth } from '../lib/auth'
-import { saveSmsSettings } from '../lib/actions'
+import { lastSmsImport, saveSmsSettings, undoSmsImport } from '../lib/actions'
 import { celebrate } from '../lib/celebrate'
 import { money, parseDate, todayStr } from '../lib/format'
 import { payPeriod } from '../lib/finance'
@@ -68,13 +68,13 @@ export function SmsCapture() {
   // --- App nativa: el código se guarda solo en el iPhone (no hay que copiar nada) ---
   const [nativeReady, setNativeReady] = useState<boolean | undefined>(isNativeIOS ? undefined : false)
   useEffect(() => {
-    if (isNativeIOS) void hasNativeSmsToken().then(setNativeReady)
-  }, [])
+    if (isNativeIOS) void hasNativeSmsToken(userId).then(setNativeReady)
+  }, [userId])
   const connect = async () => {
     if (busy) return
     setBusy(true)
     try {
-      await connectThisIPhone()
+      await connectThisIPhone(userId)
       setNativeReady(true)
       setStatus({ createdAt: new Date().toISOString(), lastUsedAt: null })
       setStatusError('')
@@ -326,6 +326,7 @@ export function SmsCapture() {
       {isNativeIOS && nativeReady ? (
         <Section n={6} title="Cargar lo que llevas del mes" sub="Racha busca los SMS del banco desde tu último día de pago y registra los que falten.">
           <LoadMonth since={payPeriod(profile.payday, todayStr()).start} />
+          <UndoImport userId={userId} />
         </Section>
       ) : null}
 
@@ -507,6 +508,33 @@ function LoadMonth({ since }: { since: string }) {
         </Steps>
       </details>
     </>
+  )
+}
+
+/** "Deshacer la última carga": borra de una los movimientos de la última carga en bloque */
+function UndoImport({ userId }: { userId: string }) {
+  const [last, setLast] = useState<{ at: number; ids: string[] } | undefined>()
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void lastSmsImport(userId).then(setLast)
+  }, [userId])
+  if (!last) return null
+  const when = new Date(last.at).toLocaleString('es', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+  const undo = async () => {
+    if (busy || !confirm(`¿Borrar los ${last.ids.length} movimientos de la carga del ${when}? Tus gastos anotados a mano y los SMS que llegaron solos no se tocan.`)) return
+    setBusy(true)
+    try {
+      await undoSmsImport(last.ids)
+      celebrate.emit({ kind: 'info', text: `Carga deshecha: se borraron ${last.ids.length} movimientos` })
+      setLast(await lastSmsImport(userId))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button type="button" onClick={undo} disabled={busy} className="mt-3 w-full py-2 text-sm font-bold text-bad disabled:opacity-40">
+      ↩️ Deshacer la última carga ({last.ids.length} movimientos · {when})
+    </button>
   )
 }
 

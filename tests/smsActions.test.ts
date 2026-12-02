@@ -5,7 +5,7 @@
  */
 import 'fake-indexeddb/auto'
 import { db, type Transaction } from '../src/lib/db'
-import { saveSmsSettings, saveTransaction } from '../src/lib/actions'
+import { lastSmsImport, saveSmsSettings, saveTransaction, undoSmsImport } from '../src/lib/actions'
 
 let failures = 0
 const ok = (c: boolean, m: string) => {
@@ -61,6 +61,22 @@ async function main() {
   await saveTransaction({ ...smsTx, categoryId: 'comida', amount: 90 }, false)
   p = (await db.profiles.get(UID))!
   ok(Object.keys(p.smsCapture?.merchantCategories ?? {}).length === 1, 'editar el monto sin cambiar la categoría no agrega nada')
+
+  // --- Deshacer la última carga en bloque ---
+  const base = { userId: UID, type: 'gasto' as const, accountId: 'cur', date: '2026-11-28', note: 'X' }
+  await db.transactions.bulkPut([
+    { ...base, id: 'sms_a', amount: 1, source: 'sms', createdAt: 5000 },
+    { ...base, id: 'sms_b', amount: 2, source: 'sms', createdAt: 5000 },
+    { ...base, id: 'sms_c', amount: 3, source: 'sms', createdAt: 9000 }, // llegó solo, más nuevo
+    { ...base, id: 'man_1', amount: 4, createdAt: 5000 }, // a mano, misma hora
+    { ...base, id: 'sms_d', amount: 5, source: 'sms', createdAt: 3000 },
+    { ...base, id: 'sms_e', amount: 6, source: 'sms', createdAt: 3000 },
+  ] as Transaction[])
+  const last = await lastSmsImport(UID)
+  ok(last?.at === 5000 && last.ids.sort().join() === 'sms_a,sms_b', `última carga: solo los SMS guardados juntos (${JSON.stringify(last)})`)
+  await undoSmsImport(last!.ids)
+  ok(!(await db.transactions.get('sms_a')) && !!(await db.transactions.get('man_1')) && !!(await db.transactions.get('sms_c')), 'deshacer: borra la carga y no toca lo demás')
+  ok((await lastSmsImport(UID))?.at === 3000, 'deshacer: la siguiente carga queda como la última')
 
   console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
   if (failures) process.exit(1)

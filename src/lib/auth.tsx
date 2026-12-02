@@ -4,6 +4,7 @@ import { getAuthProviders, type AuthProviders } from './authSettings'
 import { db } from './db'
 import { uid } from './format'
 import { ResetPassword } from '../screens/ResetPassword'
+import { saveNativeSmsToken } from './smsCapture'
 
 export interface AuthUser {
   id: string
@@ -228,6 +229,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
 
     async signOut() {
+      // El iPhone deja de mandar SMS a esta cuenta (el código vive en el teléfono, no en la sesión)
+      await saveNativeSmsToken(null).catch(() => undefined)
       if (supabase) await supabase.auth.signOut()
       localStorage.removeItem(SESSION_KEY)
       setRecovering(false)

@@ -59,27 +59,46 @@ export async function revokeSmsToken(): Promise<void> {
 /** true = la app corre como app nativa de iOS (no en Safari ni como app web instalada) */
 export const isNativeIOS = Capacitor.getPlatform() === 'ios'
 
-/** Guarda (o borra, con null) el código en el iPhone para la acción de Atajos. En la web no hace nada. */
-export async function saveNativeSmsToken(token: string | null) {
+/**
+ * Guarda (o borra, con null) el código en el iPhone para la acción de Atajos, junto con la cuenta dueña
+ * ("sms.user"): así, si entras con otra cuenta, el iPhone deja de mandarle SMS a la anterior. En la web no hace nada.
+ */
+export async function saveNativeSmsToken(token: string | null, userId?: string) {
   if (!isNativeIOS) return
   if (token) {
     await Preferences.set({ key: 'sms.token', value: token })
     await Preferences.set({ key: 'sms.endpoint', value: SMS_ENDPOINT })
+    if (userId) await Preferences.set({ key: 'sms.user', value: userId })
   } else {
     await Preferences.remove({ key: 'sms.token' })
     await Preferences.remove({ key: 'sms.endpoint' })
+    await Preferences.remove({ key: 'sms.user' })
   }
 }
 
-/** ¿Este iPhone ya tiene el código guardado para la acción de Atajos? */
-export async function hasNativeSmsToken() {
+/** ¿Este iPhone tiene el código guardado y es de esta cuenta? */
+export async function hasNativeSmsToken(userId: string) {
   if (!isNativeIOS) return false
   const { value } = await Preferences.get({ key: 'sms.token' })
-  return !!value
+  if (!value) return false
+  const owner = await Preferences.get({ key: 'sms.user' })
+  return owner.value === userId
+}
+
+/**
+ * Si el código guardado en el iPhone es de otra cuenta (o de antes de que se guardara la cuenta dueña), se borra:
+ * los SMS no deben seguir llegando a una cuenta que ya no está abierta. Hay que volver a tocar "Conectar este iPhone".
+ */
+export async function dropForeignSmsToken(userId: string) {
+  if (!isNativeIOS) return
+  const { value } = await Preferences.get({ key: 'sms.token' })
+  if (!value) return
+  const owner = await Preferences.get({ key: 'sms.user' })
+  if (owner.value !== userId) await saveNativeSmsToken(null)
 }
 
 /** Crea un código nuevo y lo deja guardado en el iPhone (el anterior deja de funcionar). */
-export async function connectThisIPhone() {
+export async function connectThisIPhone(userId: string) {
   const token = await createSmsToken()
-  await saveNativeSmsToken(token)
+  await saveNativeSmsToken(token, userId)
 }

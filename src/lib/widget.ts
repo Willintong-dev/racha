@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { Preferences } from '@capacitor/preferences'
 import { useData } from './data'
 import { categoryBudgets, monthBalance, payPeriod } from './finance'
-import { isNativeIOS } from './smsCapture'
+import { dropForeignSmsToken, isNativeIOS } from './smsCapture'
 import { todayStr } from './format'
 import { db, type WidgetData } from './db'
 import { stable } from './merge'
@@ -48,6 +48,11 @@ export function WidgetSync() {
   const json = data ? stable(data) : undefined
   const saved = profile?.widgetData ? stable(profile.widgetData) : undefined
   const streakDays = data?.streak
+
+  // El código de SMS del iPhone es de otra cuenta: se borra (los SMS no deben llegarle a una cuenta cerrada)
+  useEffect(() => {
+    if (userId) void dropForeignSmsToken(userId)
+  }, [userId])
 
   // La pantalla de bloqueo nativa (AppDelegate.swift) muestra tu racha: se la dejamos en UserDefaults
   useEffect(() => {

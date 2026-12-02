@@ -69,16 +69,8 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R ios/App/build/Build/Products/Release-iphoneos/App.app Payload/
-          # Firma "ad-hoc" solo para dejar dentro los permisos (App Group de la app y el widget); Sideloadly la
-          # vuelve a firmar con tu Apple ID y usa estos permisos
-          APP=Payload/App.app
-          if [ -d "$APP/Frameworks" ]; then
-            find "$APP/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign -f -s - {} \;
-          fi
-          codesign -f -s - --entitlements ios/App/RachaWidget/RachaWidget.entitlements "$APP/PlugIns/RachaWidget.appex"
-          codesign -f -s - --entitlements ios/App/App/App.entitlements "$APP"
-          codesign -d --entitlements - "$APP/PlugIns/RachaWidget.appex"
-          codesign -d --entitlements - "$APP"
+          # El widget tiene que venir dentro de la app
+          test -d Payload/App.app/PlugIns/RachaWidget.appex
           zip -qry Racha.ipa Payload
           ls -lh Racha.ipa
 

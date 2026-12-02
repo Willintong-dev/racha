@@ -128,6 +128,20 @@ export interface CustomCategory {
   kind: 'gasto' | 'ingreso'
 }
 
+/** Lo que lee el widget de iOS desde la nube */
+export interface WidgetData {
+  remaining: number | null
+  todayLimit: number | null
+  spentToday: number | null
+  duePending: number | null
+  budget: number | null
+  totalOut: number | null
+  streak: number
+  currency: string
+  /** Día (YYYY-MM-DD, hora del teléfono) en que se calcularon "hoy" y el límite */
+  day: string
+}
+
 export interface Profile {
   userId: string
   name: string
@@ -165,6 +179,10 @@ export interface Profile {
   checkIns?: string[]
   /** Días (YYYY-MM-DD) en que confirmaste que no gastaste nada ("Hoy no gasté nada", "Nada, de verdad") */
   noSpendDays?: string[]
+  /** sha256 del código del widget de iOS (el código en claro no se guarda; ver supabase/functions/widget) */
+  widgetCodeHash?: string
+  /** Números que muestra el widget, ya calculados (src/lib/widget.ts) */
+  widgetData?: WidgetData
   /** Último día de la racha perdida cuyo aviso ya se mostró */
   streakLossSeen?: string
   /** Categorías creadas por el usuario desde "Otros" (ids `c_…`). Viajan con el perfil a la nube. */

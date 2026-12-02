@@ -4,36 +4,92 @@ import { useData } from './data'
 import { monthBalance } from './finance'
 import { isNativeIOS } from './smsCapture'
 import { todayStr } from './format'
+import { db, type WidgetData } from './db'
+import { stable } from './merge'
 
 /**
- * App de iOS: deja en "racha.widget" (UserDefaults, vía Preferences) lo que muestra el widget. AppDelegate.swift lo
- * copia al App Group cuando la app pasa a segundo plano y le pide al widget que se actualice.
+ * Widget de iOS. Con Apple ID gratis el widget no puede leer los datos de la app (Sideloadly no da el App Group),
+ * así que los lee de la nube: la app guarda en el perfil los números ya calculados (`widgetData`) y el widget los
+ * pide a la función `widget` con un código. Del código solo se guarda el sha256 (`widgetCodeHash`).
  */
-export function WidgetSync() {
+
+/** Números del widget para hoy (null en lo que no aplica, p. ej. sin ingreso definido) */
+export function useWidgetData(): WidgetData | undefined {
   const { profile, debts, txs, toMain, convert, streak, main } = useData()
   const today = todayStr()
-  const json = useMemo(() => {
+  return useMemo(() => {
     if (!profile) return undefined
     const b = monthBalance({ profile, debts, txs, toMain, convert, today })
-    return JSON.stringify({
-      remaining: b ? Math.round(b.remaining * 100) / 100 : null,
+    const r2 = (n: number) => Math.round(n * 100) / 100
+    return {
+      remaining: b ? r2(b.remaining) : null,
       todayLimit: b ? b.todayLimit : null,
-      duePending: b ? b.duePending : null,
-      // Barras: lo que salió del mes frente a lo que había para gastar, y lo gastado hoy frente al límite
+      spentToday: b ? r2(b.spentToday) : null,
+      duePending: b ? r2(b.duePending) : null,
       budget: b ? Math.round(b.budget) : null,
       totalOut: b ? Math.round(b.totalOut) : null,
-      spentToday: b ? Math.round(b.spentToday * 100) / 100 : null,
       streak: streak.current,
       currency: main,
-    })
+      day: today,
+    }
   }, [profile, debts, txs, toMain, convert, streak, main, today])
+}
+
+/** Sube los números al perfil cuando cambian (solo si hay un código de widget creado) */
+export function WidgetSync() {
+  const { profile, userId } = useData()
+  const data = useWidgetData()
+  const hasCode = !!profile?.widgetCodeHash
+  const json = data ? stable(data) : undefined
+  const saved = profile?.widgetData ? stable(profile.widgetData) : undefined
 
   useEffect(() => {
-    if (!isNativeIOS || !json) return
-    const t = setTimeout(() => void Preferences.set({ key: 'racha.widget', value: json }), 800)
+    if (!hasCode || !data || !userId || json === saved) return
+    const t = setTimeout(() => void db.profiles.update(userId, { widgetData: data }), 1500)
     return () => clearTimeout(t)
-  }, [json])
+    // `data` va con `json`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCode, userId, json, saved])
   return null
+}
+
+const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+
+async function sha256(text: string) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function makeWidgetCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12))
+  const chars = [...bytes].map((b) => ALPHABET[b % ALPHABET.length])
+  return `RCH-${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}-${chars.slice(8, 12).join('')}`
+}
+
+const LAST_CODE = 'racha.widgetCode'
+
+/** Crea (o cambia) el código: el anterior deja de servir. Lo recuerda en este teléfono para mostrarlo otra vez. */
+export async function newWidgetCode(userId: string, data: WidgetData | undefined) {
+  const code = makeWidgetCode()
+  await db.profiles.update(userId, { widgetCodeHash: await sha256(code), ...(data ? { widgetData: data } : {}) })
+  try {
+    localStorage.setItem(LAST_CODE, code)
+  } catch {
+    /* sin almacenamiento: solo se ve ahora */
+  }
+  return code
+}
+
+/** El código creado en este teléfono, si sigue siendo el vigente */
+export async function savedWidgetCode(hash: string | undefined) {
+  if (!hash) return undefined
+  let code: string | null = null
+  try {
+    code = localStorage.getItem(LAST_CODE)
+  } catch {
+    return undefined
+  }
+  return code && (await sha256(code)) === hash ? code : undefined
 }
 
 /** Bloqueo con Face ID (lo aplica AppDelegate.swift leyendo "racha.faceLock") */

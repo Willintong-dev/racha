@@ -16,7 +16,7 @@ import { RateInput, useRateSuggestion } from '../components/currency'
 import { rateLabel } from '../lib/fx'
 import { MonthlyItems } from '../components/MonthlyItems'
 import { SyncBadge } from '../lib/syncProvider'
-import { getFaceLock, setFaceLock } from '../lib/widget'
+import { getFaceLock, newWidgetCode, savedWidgetCode, setFaceLock, useWidgetData } from '../lib/widget'
 import { isNativeIOS } from '../lib/smsCapture'
 
 export function Profile() {
@@ -33,6 +33,7 @@ export function Profile() {
   const [freezeInfo, setFreezeInfo] = useState(false)
   const [rateFor, setRateFor] = useState<string | null>(null)
   const [faceLock, setFaceLockState] = useState(false)
+  const [widgetOpen, setWidgetOpen] = useState(false)
   useEffect(() => {
     void getFaceLock().then(setFaceLockState)
   }, [])
@@ -219,6 +220,9 @@ export function Profile() {
             }}
           />
         )}
+        {isNativeIOS && (
+          <Row label="📱 Widget" value={profile.widgetCodeHash ? 'Con código' : 'Configurar'} onClick={() => setWidgetOpen(true)} />
+        )}
         <div className="border-t border-white/5 px-4 py-3">
           <p className="font-bold">Moneda principal</p>
           <p className="mb-2 text-xs text-muted">Totales, límite diario y estadísticas se muestran en esta moneda.</p>
@@ -278,6 +282,10 @@ export function Profile() {
       <p className="mt-4 text-center text-xs text-muted">
         {mode === 'local' ? 'Modo local: tus datos viven solo en este dispositivo.' : <SyncBadge />}
       </p>
+
+      <Sheet open={widgetOpen} onClose={() => setWidgetOpen(false)} title="Widget">
+        {widgetOpen && <WidgetCodeSheet userId={userId} hash={profile.widgetCodeHash} />}
+      </Sheet>
 
       <Sheet open={!!rateFor} onClose={() => setRateFor(null)} title={`Tasa de ${rateFor ?? ''}`}>
         {rateFor && <RateEditor code={rateFor} onDone={() => setRateFor(null)} />}
@@ -538,5 +546,64 @@ function Row({ label, value, onClick }: { label: string; value: string; onClick?
         {onClick && <ChevronRight size={16} />}
       </span>
     </button>
+  )
+}
+
+/** Código para el widget de iOS: se pega en el widget (mantener presionado → Editar widget) */
+function WidgetCodeSheet({ userId, hash }: { userId: string; hash: string | undefined }) {
+  const data = useWidgetData()
+  const [code, setCode] = useState<string | undefined>()
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    void savedWidgetCode(hash).then(setCode)
+  }, [hash])
+  const create = async () => {
+    setBusy(true)
+    try {
+      setCode(await newWidgetCode(userId, data))
+      setCopied(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const copy = async () => {
+    if (!code) return
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <div className="space-y-4 pb-2">
+      <p className="text-sm text-muted">
+        El widget lee de la nube solo tu racha, lo que te queda, tu límite y las barras. Con este código no se ven tus movimientos ni tu cuenta.
+      </p>
+      {code ? (
+        <>
+          <button type="button" onClick={copy} className="w-full rounded-2xl bg-card2 px-4 py-4 text-center font-mono text-xl font-black tracking-wider select-all">
+            {code}
+          </button>
+          <BigButton onClick={copy}>{copied ? '✓ Copiado' : 'Copiar código'}</BigButton>
+          <ol className="list-decimal space-y-1 pl-5 text-sm">
+            <li>En la pantalla de inicio, mantén presionado el widget de Racha.</li>
+            <li>Toca <b>Editar widget</b>.</li>
+            <li>Pega el código en <b>Código</b>.</li>
+          </ol>
+          <BigButton variant="ghost" onClick={create} disabled={busy}>
+            Cambiar código (el anterior deja de servir)
+          </BigButton>
+        </>
+      ) : (
+        <>
+          {hash && <p className="text-sm">Ya creaste un código antes. Para verlo aquí, crea uno nuevo: el anterior deja de servir.</p>}
+          <BigButton onClick={create} disabled={busy}>
+            {hash ? 'Crear código nuevo' : 'Crear código'}
+          </BigButton>
+        </>
+      )}
+    </div>
   )
 }

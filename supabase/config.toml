@@ -4,3 +4,7 @@ project_id = "racha"
 # El atajo de iOS no tiene sesión de Supabase: la función se autentica con el token personal (sms_tokens).
 [functions.ingest-sms]
 verify_jwt = false
+
+# El widget de iOS no tiene sesión: se autentica con su código (perfil.widgetCodeHash).
+[functions.widget]
+verify_jwt = false

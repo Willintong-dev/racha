@@ -10,12 +10,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     var window: UIWindow?
 
     // MARK: Bloqueo con Face ID (se enciende en Perfil; la web deja "1" en CapacitorStorage.racha.faceLock)
+    // Como en un banco: pide Face ID al abrir Racha y cada vez que vuelves a ella desde otra app o la pantalla de inicio.
 
-    /// Después de este tiempo en segundo plano, volver a la app pide Face ID otra vez
-    private let relockAfter: TimeInterval = 60
     private var needsUnlock = false
     private var authenticating = false
-    private var backgroundAt: Date?
 
     private var faceLockOn: Bool {
         UserDefaults.standard.string(forKey: "CapacitorStorage.racha.faceLock") == "1"
@@ -90,15 +88,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         }
     }
 
-    // MARK: Widget: copia al App Group lo que la web dejó en CapacitorStorage.racha.widget (src/lib/widget.ts)
-
-    private func syncWidget() {
-        guard let json = UserDefaults.standard.string(forKey: "CapacitorStorage.racha.widget"),
-              let shared = SharedStore.defaults else { return }
-        if shared.string(forKey: SharedStore.widgetKey) != json {
-            shared.set(json, forKey: SharedStore.widgetKey)
-            WidgetCenter.shared.reloadAllTimelines()
-        }
+    /// El widget lee de la nube (src/lib/widget.ts sube los números): al salir de la app se le pide que se actualice
+    private func refreshWidget() {
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: Ciclo de vida
@@ -128,25 +120,30 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     func applicationWillResignActive(_ application: UIApplication) {
         // Tapa los montos en el selector de apps (el diálogo de Face ID también pasa por aquí: ahí no se toca nada)
         if faceLockOn && !authenticating { showCover() }
-        syncWidget()
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
-        backgroundAt = Date()
-        syncWidget()
+        // Saliste de verdad (no un aviso ni el centro de control): al volver se pide Face ID
+        if faceLockOn {
+            needsUnlock = true
+            showCover()
+        }
+        refreshWidget()
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        syncWidget()
         guard !authenticating else { return }
         if faceLockOn {
-            if let at = backgroundAt, Date().timeIntervalSince(at) > relockAfter { needsUnlock = true }
             if needsUnlock {
                 showCover()
-                authenticate()
+                // Un instante para que la app esté del todo activa (si no, iOS a veces cancela el Face ID)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self = self, self.needsUnlock, UIApplication.shared.applicationState == .active else { return }
+                    self.authenticate()
+                }
             } else {
                 hideCover()
             }
@@ -154,7 +151,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             needsUnlock = false
             hideCover()
         }
-        backgroundAt = nil
     }
 
     func applicationWillTerminate(_ application: UIApplication) {

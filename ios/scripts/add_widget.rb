@@ -7,7 +7,8 @@ abort('El proyecto ya tiene RachaWidget') if proj.targets.any? { |t| t.name == '
 app = proj.targets.find { |t| t.name == 'App' } or abort('No encontré el target App')
 version = app.build_configurations.first.build_settings['MARKETING_VERSION'] || '1.0'
 
-w = proj.new_target(:app_extension, 'RachaWidget', :ios, '14.0', nil, :swift)
+# iOS 17: el widget se configura con un código (AppIntentConfiguration)
+w = proj.new_target(:app_extension, 'RachaWidget', :ios, '17.0', nil, :swift)
 w.build_configurations.each do |c|
   s = c.build_settings
   s['PRODUCT_BUNDLE_IDENTIFIER'] = 'app.racha.finanzas.widget'
@@ -27,12 +28,7 @@ widget_src = group.new_reference('RachaWidget.swift')
 group.new_reference('Info.plist')
 w.add_file_references([widget_src])
 
-# El lector del grupo compartido se compila en la app y en el widget
-shared = proj.main_group['App'].new_reference('SharedStore.swift')
-app.add_file_references([shared])
-w.add_file_references([shared])
-
-w.add_system_frameworks(%w[WidgetKit SwiftUI])
+w.add_system_frameworks(%w[WidgetKit SwiftUI AppIntents])
 
 app.add_dependency(w)
 embed = app.new_copy_files_build_phase('Embed Foundation Extensions')

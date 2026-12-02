@@ -31,6 +31,7 @@ import { FEATURES } from './lib/features'
 import { DebtsComingSoon } from './screens/ComingSoon'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { OpenReviewFromNotification } from './lib/openReview'
+import { WidgetSync } from './lib/widget'
 
 function AppLayout() {
   const location = useLocation()
@@ -54,6 +55,7 @@ function AppLayout() {
         </div>
         <TabBar />
         <GameEngine />
+        <WidgetSync />
         <StreakLost />
         <OpenReviewFromNotification />
       </QuickAddProvider>

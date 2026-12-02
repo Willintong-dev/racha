@@ -8,6 +8,8 @@
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
         <string>Racha</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Racha usa Face ID para que solo tú puedas ver tus finanzas.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

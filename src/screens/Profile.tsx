@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ChevronRight, LogOut } from 'lucide-react'
@@ -16,6 +16,8 @@ import { RateInput, useRateSuggestion } from '../components/currency'
 import { rateLabel } from '../lib/fx'
 import { MonthlyItems } from '../components/MonthlyItems'
 import { SyncBadge } from '../lib/syncProvider'
+import { getFaceLock, setFaceLock } from '../lib/widget'
+import { isNativeIOS } from '../lib/smsCapture'
 
 export function Profile() {
   const { profile, userId, accounts, main } = useData()
@@ -30,6 +32,10 @@ export function Profile() {
   const suggestedNow = suggestedLimitFor(profile, debtsMonthly)
   const [freezeInfo, setFreezeInfo] = useState(false)
   const [rateFor, setRateFor] = useState<string | null>(null)
+  const [faceLock, setFaceLockState] = useState(false)
+  useEffect(() => {
+    void getFaceLock().then(setFaceLockState)
+  }, [])
 
   const { streak, look, level: lvl, limitOf } = useData()
   // Con ingreso mensual el límite de cada día se calcula solo (lo libre que queda ÷ días hasta el próximo pago)
@@ -200,6 +206,17 @@ export function Profile() {
             label="📩 Registro desde SMS"
             value={!profile.smsCapture ? 'Configurar' : profile.smsCapture.enabled === false ? 'Apagado' : 'Encendido'}
             onClick={() => navigate('/perfil/sms')}
+          />
+        )}
+        {isNativeIOS && (
+          <Row
+            label="🔒 Bloqueo con Face ID"
+            value={faceLock ? 'Encendido' : 'Apagado'}
+            onClick={async () => {
+              const on = !faceLock
+              await setFaceLock(on)
+              setFaceLockState(on)
+            }}
           />
         )}
         <div className="border-t border-white/5 px-4 py-3">

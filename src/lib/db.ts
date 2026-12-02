@@ -140,6 +140,8 @@ export interface WidgetData {
   currency: string
   /** Día (YYYY-MM-DD, hora del teléfono) en que se calcularon "hoy" y el límite */
   day: string
+  /** Presupuestos del periodo (solo nombre y cuánto llevas de cuánto) */
+  budgets?: { name: string; spent: number; limit: number }[]
 }
 
 export interface Profile {

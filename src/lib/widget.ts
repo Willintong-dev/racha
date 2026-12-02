@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { Preferences } from '@capacitor/preferences'
 import { useData } from './data'
-import { monthBalance } from './finance'
+import { categoryBudgets, monthBalance, payPeriod } from './finance'
 import { isNativeIOS } from './smsCapture'
 import { todayStr } from './format'
 import { db, type WidgetData } from './db'
@@ -31,6 +31,11 @@ export function useWidgetData(): WidgetData | undefined {
       streak: streak.current,
       currency: main,
       day: today,
+      budgets: categoryBudgets(profile.fixedExpenses, txs, toMain, payPeriod(profile.payday, today)).map(({ item, spent }) => ({
+        name: item.name,
+        spent: r2(spent),
+        limit: r2(item.amount),
+      })),
     }
   }, [profile, debts, txs, toMain, convert, streak, main, today])
 }

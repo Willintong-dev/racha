@@ -19,47 +19,38 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         UserDefaults.standard.string(forKey: "CapacitorStorage.racha.faceLock") == "1"
     }
 
-    private lazy var cover: UIView = {
-        let v = UIView()
-        v.backgroundColor = UIColor(red: 11 / 255, green: 11 / 255, blue: 20 / 255, alpha: 1)
+    private lazy var cover: LockView = {
+        let v = LockView()
         v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let icon = UILabel()
-        icon.text = "🔒"
-        icon.font = .systemFont(ofSize: 56)
-        let title = UILabel()
-        title.text = "Racha está bloqueada"
-        title.textColor = .white
-        title.font = .boldSystemFont(ofSize: 20)
-        let button = UIButton(type: .system)
-        button.setTitle("Desbloquear", for: .normal)
-        button.setTitleColor(.white, for: .normal)
-        button.titleLabel?.font = .boldSystemFont(ofSize: 17)
-        button.backgroundColor = UIColor(red: 139 / 255, green: 92 / 255, blue: 246 / 255, alpha: 1)
-        button.layer.cornerRadius = 14
-        button.contentEdgeInsets = UIEdgeInsets(top: 12, left: 32, bottom: 12, right: 32)
-        button.addTarget(self, action: #selector(unlockTapped), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [icon, title, button])
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 16
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        v.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: v.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-        ])
+        v.button.addTarget(self, action: #selector(unlockTapped), for: .touchUpInside)
         return v
     }()
 
     private func showCover() {
         guard let w = window else { return }
+        cover.layer.removeAllAnimations()
+        cover.alpha = 1
+        cover.refresh()
         cover.frame = w.bounds
         if cover.superview == nil { w.addSubview(cover) }
         w.bringSubviewToFront(cover)
     }
 
-    private func hideCover() {
-        cover.removeFromSuperview()
+    /// Al desbloquear se desvanece; si solo tapaba montos (sin pedir Face ID) se quita al instante
+    private func hideCover(animated: Bool = false) {
+        guard cover.superview != nil else { return }
+        if animated {
+            UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseOut], animations: {
+                self.cover.alpha = 0
+                self.cover.transform = CGAffineTransform(scaleX: 1.04, y: 1.04)
+            }, completion: { _ in
+                self.cover.removeFromSuperview()
+                self.cover.alpha = 1
+                self.cover.transform = .identity
+            })
+        } else {
+            cover.removeFromSuperview()
+        }
     }
 
     @objc private func unlockTapped() {
@@ -82,7 +73,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
                 self.authenticating = false
                 if ok {
                     self.needsUnlock = false
-                    self.hideCover()
+                    self.hideCover(animated: true)
                 }
             }
         }
@@ -169,4 +160,175 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
 
+}
+
+/// Pantalla de bloqueo de Racha: ícono con brillo, nombre, tu racha y el botón de Face ID
+final class LockView: UIView {
+    private static let bg = UIColor(red: 11 / 255, green: 11 / 255, blue: 20 / 255, alpha: 1)
+    private static let violet = UIColor(red: 139 / 255, green: 92 / 255, blue: 246 / 255, alpha: 1)
+    private static let pink = UIColor(red: 236 / 255, green: 72 / 255, blue: 153 / 255, alpha: 1)
+    private static let muted = UIColor(red: 163 / 255, green: 163 / 255, blue: 189 / 255, alpha: 1)
+
+    let button = UIButton(type: .custom)
+    private let glow = CAGradientLayer()
+    private let buttonGradient = CAGradientLayer()
+    private let glowView = UIView()
+    private let chip = UILabel()
+    private let chipBox = UIView()
+    private let bioIcon = UIImageView()
+    private let hint = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = LockView.bg
+
+        // Brillo violeta → rosa detrás del ícono
+        glow.type = .radial
+        glow.colors = [LockView.violet.withAlphaComponent(0.55).cgColor, LockView.pink.withAlphaComponent(0.22).cgColor, UIColor.clear.cgColor]
+        glow.locations = [0, 0.45, 1]
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        glowView.layer.addSublayer(glow)
+        glowView.isUserInteractionEnabled = false
+        glowView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glowView)
+
+        // Ícono de la app con sombra de color
+        let iconShadow = UIView()
+        iconShadow.layer.shadowColor = LockView.violet.cgColor
+        iconShadow.layer.shadowOpacity = 0.5
+        iconShadow.layer.shadowRadius = 24
+        iconShadow.layer.shadowOffset = CGSize(width: 0, height: 14)
+        let icon = UIImageView(image: UIImage(named: "LockLogo"))
+        icon.contentMode = .scaleAspectFill
+        icon.layer.cornerRadius = 26
+        icon.layer.cornerCurve = .continuous
+        icon.clipsToBounds = true
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        iconShadow.addSubview(icon)
+
+        let name = UILabel()
+        name.text = "Racha"
+        name.textColor = .white
+        name.font = .systemFont(ofSize: 34, weight: .heavy)
+
+        let sub = UILabel()
+        sub.text = "Tus finanzas están protegidas"
+        sub.textColor = LockView.muted
+        sub.font = .systemFont(ofSize: 15, weight: .medium)
+
+        chip.textColor = .white
+        chip.font = .systemFont(ofSize: 14, weight: .semibold)
+        chip.translatesAutoresizingMaskIntoConstraints = false
+        chipBox.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        chipBox.layer.borderColor = UIColor.white.withAlphaComponent(0.1).cgColor
+        chipBox.layer.borderWidth = 1
+        chipBox.layer.cornerRadius = 17
+        chipBox.addSubview(chip)
+
+        let top = UIStackView(arrangedSubviews: [iconShadow, name, sub, chipBox])
+        top.axis = .vertical
+        top.alignment = .center
+        top.spacing = 6
+        top.setCustomSpacing(22, after: iconShadow)
+        top.setCustomSpacing(24, after: sub)
+        top.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(top)
+
+        // Abajo: ícono de Face ID, botón con degradado y la alternativa del código
+        bioIcon.tintColor = UIColor.white.withAlphaComponent(0.9)
+        bioIcon.contentMode = .scaleAspectFit
+        bioIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 50, weight: .light)
+
+        buttonGradient.colors = [LockView.violet.cgColor, LockView.pink.cgColor]
+        buttonGradient.startPoint = CGPoint(x: 0, y: 0.5)
+        buttonGradient.endPoint = CGPoint(x: 1, y: 0.5)
+        buttonGradient.cornerRadius = 18
+        button.layer.insertSublayer(buttonGradient, at: 0)
+        button.layer.cornerRadius = 18
+        button.layer.shadowColor = LockView.pink.cgColor
+        button.layer.shadowOpacity = 0.35
+        button.layer.shadowRadius = 16
+        button.layer.shadowOffset = CGSize(width: 0, height: 10)
+        button.titleLabel?.font = .systemFont(ofSize: 17, weight: .heavy)
+        button.setTitleColor(.white, for: .normal)
+        button.setTitleColor(UIColor.white.withAlphaComponent(0.7), for: .highlighted)
+        button.translatesAutoresizingMaskIntoConstraints = false
+
+        hint.text = "o usa el código de tu iPhone"
+        hint.textColor = UIColor(red: 138 / 255, green: 138 / 255, blue: 163 / 255, alpha: 1)
+        hint.font = .systemFont(ofSize: 12, weight: .regular)
+
+        let bottom = UIStackView(arrangedSubviews: [bioIcon, button, hint])
+        bottom.axis = .vertical
+        bottom.alignment = .center
+        bottom.spacing = 14
+        bottom.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bottom)
+
+        NSLayoutConstraint.activate([
+            glowView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            glowView.centerYAnchor.constraint(equalTo: top.topAnchor, constant: 70),
+            glowView.widthAnchor.constraint(equalToConstant: 560),
+            glowView.heightAnchor.constraint(equalToConstant: 560),
+
+            iconShadow.widthAnchor.constraint(equalToConstant: 108),
+            iconShadow.heightAnchor.constraint(equalToConstant: 108),
+            icon.leadingAnchor.constraint(equalTo: iconShadow.leadingAnchor),
+            icon.trailingAnchor.constraint(equalTo: iconShadow.trailingAnchor),
+            icon.topAnchor.constraint(equalTo: iconShadow.topAnchor),
+            icon.bottomAnchor.constraint(equalTo: iconShadow.bottomAnchor),
+
+            chip.leadingAnchor.constraint(equalTo: chipBox.leadingAnchor, constant: 14),
+            chip.trailingAnchor.constraint(equalTo: chipBox.trailingAnchor, constant: -14),
+            chip.topAnchor.constraint(equalTo: chipBox.topAnchor, constant: 8),
+            chip.bottomAnchor.constraint(equalTo: chipBox.bottomAnchor, constant: -8),
+
+            top.centerXAnchor.constraint(equalTo: centerXAnchor),
+            top.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -70),
+            top.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
+
+            bottom.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
+            bottom.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28),
+            bottom.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -28),
+            button.widthAnchor.constraint(equalTo: bottom.widthAnchor),
+            button.heightAnchor.constraint(equalToConstant: 56),
+        ])
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) no se usa") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.frame = glowView.bounds
+        buttonGradient.frame = button.bounds
+        CATransaction.commit()
+    }
+
+    /// Racha (la deja la web en CapacitorStorage.racha.streak) y el tipo de biometría del teléfono
+    func refresh() {
+        let days = Int(UserDefaults.standard.string(forKey: "CapacitorStorage.racha.streak") ?? "") ?? 0
+        chip.text = "🔥 \(days) \(days == 1 ? "día" : "días") de racha"
+        chipBox.isHidden = days <= 0
+
+        let ctx = LAContext()
+        _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        switch ctx.biometryType {
+        case .faceID:
+            bioIcon.image = UIImage(systemName: "faceid")
+            button.setTitle("Desbloquear con Face ID", for: .normal)
+            hint.isHidden = false
+        case .touchID:
+            bioIcon.image = UIImage(systemName: "touchid")
+            button.setTitle("Desbloquear con Touch ID", for: .normal)
+            hint.isHidden = false
+        default:
+            bioIcon.image = UIImage(systemName: "lock.fill")
+            button.setTitle("Desbloquear", for: .normal)
+            hint.isHidden = true
+        }
+    }
 }

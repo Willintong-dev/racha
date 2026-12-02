@@ -47,6 +47,13 @@ export function WidgetSync() {
   const hasCode = !!profile?.widgetCodeHash
   const json = data ? stable(data) : undefined
   const saved = profile?.widgetData ? stable(profile.widgetData) : undefined
+  const streakDays = data?.streak
+
+  // La pantalla de bloqueo nativa (AppDelegate.swift) muestra tu racha: se la dejamos en UserDefaults
+  useEffect(() => {
+    if (!isNativeIOS || streakDays === undefined) return
+    void Preferences.set({ key: 'racha.streak', value: String(streakDays) })
+  }, [streakDays])
 
   useEffect(() => {
     if (!hasCode || !data || !userId || json === saved) return

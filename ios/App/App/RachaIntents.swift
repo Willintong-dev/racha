@@ -48,14 +48,77 @@ struct RegistrarSmsIntent: AppIntent {
     }
 }
 
+/// Acción de Atajos "Cargar SMS del mes en Racha": recibe los SMS que encontró "Buscar mensajes" (remitente del
+/// banco, últimos días) y los manda todos juntos a `ingest-sms`. El servidor registra solo los que son desde el último
+/// día de pago, salta los ya cargados y deja "por revisar" los que chocan con uno anotado a mano.
+/// La app lo abre con el botón "Cargar SMS desde el …" (shortcuts://run-shortcut?name=Racha cargar SMS).
+@available(iOS 16.0, *)
+struct CargarSmsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Cargar SMS del mes en Racha"
+    static let description = IntentDescription("Registra en Racha los SMS del banco desde tu último día de pago.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Mensajes")
+    var mensajes: [String]
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let defaults = UserDefaults.standard
+        guard
+            let token = defaults.string(forKey: "CapacitorStorage.sms.token"), !token.isEmpty,
+            let endpoint = defaults.string(forKey: "CapacitorStorage.sms.endpoint"),
+            let url = URL(string: endpoint)
+        else {
+            let msg = "Abre Racha → Registro desde SMS y actívalo"
+            return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
+        }
+        let textos = mensajes.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if textos.isEmpty {
+            let msg = "No encontré SMS del banco: revisa el remitente en el atajo"
+            return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
+        }
+
+        let fmt = DateFormatter()
+        fmt.calendar = Calendar(identifier: .gregorian)
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd"
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["messages": textos, "today": fmt.string(from: Date())])
+
+        let msg: String
+        var status = "error"
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            msg = (json?["message"] as? String) ?? "Racha recibió los SMS"
+            status = (json?["status"] as? String) ?? "error"
+            if (json?["pending"] as? Int ?? 0) > 0 { status = "pending" }
+        } catch {
+            msg = "Sin conexión: no se cargaron los SMS"
+        }
+        await RachaNotifier.post(status: status, message: msg, batch: true)
+        return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
+    }
+}
+
 /// Notificación propia de Racha con el resultado del SMS (local: la crea el iPhone, no necesita servidor ni cuenta paga).
 /// Registrado → "✓ Registrado"; por revisar → "🕓 SMS por revisar" (al tocarla abre la revisión); error → "Racha no pudo registrar".
 /// Ignorados (publicidad, OTP) y duplicados no avisan.
 enum RachaNotifier {
-    static func post(status: String, message: String) async {
+    static func post(status: String, message: String, batch: Bool = false) async {
         let title: String
         var body = message
         switch status {
+        case "created" where batch:
+            title = "📥 SMS cargados en Racha"
+            body = body.replacingOccurrences(of: "📥 ", with: "")
+        case "pending" where batch:
+            title = "📥 SMS cargados: revisa algunos"
+            body = body.replacingOccurrences(of: "📥 ", with: "")
         case "created":
             title = "✓ Registrado en Racha"
             if body.hasPrefix("✓ ") { body = String(body.dropFirst(2)) }
@@ -85,5 +148,6 @@ enum RachaNotifier {
 struct RachaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: RegistrarSmsIntent(), phrases: ["Registrar SMS en \(.applicationName)"])
+        AppShortcut(intent: CargarSmsIntent(), phrases: ["Cargar SMS del mes en \(.applicationName)"])
     }
 }

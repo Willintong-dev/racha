@@ -5,7 +5,8 @@ import { useData } from '../lib/data'
 import { useAuth } from '../lib/auth'
 import { saveSmsSettings } from '../lib/actions'
 import { celebrate } from '../lib/celebrate'
-import { money } from '../lib/format'
+import { money, parseDate, todayStr } from '../lib/format'
+import { payPeriod } from '../lib/finance'
 import {
   connectThisIPhone,
   createSmsToken,
@@ -320,7 +321,15 @@ export function SmsCapture() {
         <Section n={5} title="Último paso: la automatización" sub="iOS no deja que ninguna app la cree sola. Son 5 toques y se hace una sola vez.">
           <NativeAutomationGuide currency={primary?.currency ?? profile.currency} />
         </Section>
-      ) : (
+      ) : null}
+
+      {isNativeIOS && nativeReady ? (
+        <Section n={6} title="Cargar lo que llevas del mes" sub="Racha busca los SMS del banco desde tu último día de pago y registra los que falten.">
+          <LoadMonth since={payPeriod(profile.payday, todayStr()).start} />
+        </Section>
+      ) : null}
+
+      {isNativeIOS ? null : (
       <Section n={5} title="Instala el atajo en tu iPhone" sub="Solo se hace una vez.">
         {SHORTCUT_URL ? (
           <>
@@ -460,6 +469,43 @@ function NativeAutomationGuide({ currency }: { currency: string }) {
         🔔 Racha te avisa con su propia notificación: «✓ Registrado» o «🕓 SMS por revisar» (tócala y se abre la revisión). Permite las
         notificaciones de Racha y, en la automatización, desactiva <b>Notify When Run</b> para no ver doble aviso.
       </p>
+    </>
+  )
+}
+
+/** Nombre del atajo que abre el botón "Cargar SMS del mes" */
+export const LOAD_SHORTCUT = 'Racha cargar SMS'
+
+/** Abre el atajo que busca los SMS del banco y los manda en bloque (acción nativa "Cargar SMS del mes en Racha") */
+export function runLoadShortcut() {
+  window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(LOAD_SHORTCUT)}`
+}
+
+/** "Cargar SMS del mes": botón + cómo crear el atajo (una sola vez) */
+function LoadMonth({ since }: { since: string }) {
+  const label = parseDate(since).toLocaleDateString('es', { day: 'numeric', month: 'long' })
+  return (
+    <>
+      <BigButton onClick={runLoadShortcut}>📥 Cargar SMS desde el {label}</BigButton>
+      <p className="mt-2 text-xs text-muted">
+        Los que ya están en Racha se saltan. Si ya anotaste uno igual a mano, queda «por revisar» para que no se sume dos veces.
+      </p>
+      <details className="mt-3 rounded-2xl bg-card2 p-4">
+        <summary className="font-bold">Primera vez: crear el atajo (1 minuto)</summary>
+        <Steps>
+          <li>
+            Abre <b>Atajos</b> → <b>+</b>. Llámalo exactamente <b>{LOAD_SHORTCUT}</b>.
+          </li>
+          <li>
+            Agrega la acción <b>Buscar mensajes</b> (Find Messages). Filtros: <b>Remitente</b> es tu banco (p. ej. CbSMS) y <b>Fecha</b> está en
+            los últimos <b>40 días</b>. No agregues «Leído»: si no, se salta los que no has abierto.
+          </li>
+          <li>
+            Agrega la acción <b>Cargar SMS del mes en Racha</b> y en <b>Mensajes</b> pon la variable <b>Mensajes</b> del paso anterior.
+          </li>
+          <li>Listo: vuelve aquí y toca el botón. Racha solo registra los que son desde tu último día de pago.</li>
+        </Steps>
+      </details>
     </>
   )
 }

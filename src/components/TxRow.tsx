@@ -80,7 +80,11 @@ export function TxRow({ tx }: { tx: Transaction }) {
       <div className="min-w-0 flex-1">
         <p className="truncate font-bold">{tx.note && tx.type !== 'ajuste' ? tx.note : v.title}</p>
         <p className="truncate text-xs text-muted">
-          {tx.pending ? (
+          {tx.pending && tx.dupOf ? (
+            <span className="mr-1 rounded-md bg-warn/20 px-1.5 py-px text-[10px] font-extrabold text-warn" title="Ya anotaste uno igual a mano">
+              🔁 ¿REPETIDO?
+            </span>
+          ) : tx.pending ? (
             <span className="mr-1 rounded-md bg-warn/20 px-1.5 py-px text-[10px] font-extrabold text-warn" title="SMS de un banco nuevo: confírmalo">
               🕓 POR REVISAR
             </span>

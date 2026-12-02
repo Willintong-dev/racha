@@ -171,6 +171,8 @@ export async function markReviewed(userId: string, ids: string[]) {
       if (t.pending) {
         // Sin monto (SMS en otra moneda sin tasa): hay que abrirlo y escribir cuánto fue; "Todo bien" no lo confirma
         if (!(t.amount > 0)) continue
+        // Posible repetido de uno anotado a mano: el usuario decide uno por uno
+        if (t.dupOf) continue
         // "Por revisar" confirmado tal cual: ahora sí cuenta
         await db.transactions.put(confirmedCopy(t))
         confirmed.push(t)
@@ -187,6 +189,7 @@ function confirmedCopy(t: Transaction): Transaction {
   delete out.pending
   delete out.smsText
   delete out.smsExtraction
+  delete out.dupOf
   return out
 }
 

@@ -77,6 +77,11 @@ export interface Transaction {
   smsText?: string
   /** Lo que se entendió del SMS, con los textos exactos (ver smsTemplate.ts) */
   smsExtraction?: SmsExtraction
+  /**
+   * SMS cargado en bloque ("Cargar SMS del mes") que choca con uno anotado a mano (mismo monto, ±1 día): id de ese.
+   * Queda "por revisar" y "Todo bien" no lo confirma: hay que decir si es el mismo (✕) o es otro (abrirlo y guardar).
+   */
+  dupOf?: string
 }
 
 export type { SmsExtraction } from '../../supabase/functions/_shared/smsTemplate'

@@ -190,6 +190,11 @@ export function CloseDayCard() {
             es un movimiento, tócale la ✕.
           </p>
         )}
+        {pendingSms.some((t) => t.dupOf) && (
+          <p className="mb-3 rounded-2xl bg-warn/10 px-3 py-2 text-xs text-warn">
+            🔁 <b>¿Repetido?</b> Ya anotaste uno igual a mano. Si es el mismo, tócale la ✕; si es otro gasto, ábrelo y guárdalo.
+          </p>
+        )}
         {pendingSms.some((t) => !(t.amount > 0)) && (
           <p className="mb-3 rounded-2xl bg-warn/10 px-3 py-2 text-xs text-warn">
             💱 <b>Otra moneda:</b> no supimos la tasa del día. Tócalo y escribe cuánto fue en la moneda de tu cuenta.

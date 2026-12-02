@@ -43,8 +43,8 @@ export interface SmsCaptureSettings {
 export interface IngestStore {
   /** Usuario dueño del token (por su hash), o null. Lanza `RateLimited` si se pasó del límite. */
   userForToken(tokenHash: string): Promise<string | null>
-  /** Documentos no borrados de un tipo, con `id` */
-  getDocs(userId: string, kind: 'profile' | 'account'): Promise<Record<string, unknown>[]>
+  /** Documentos no borrados de un tipo, con `id`. Con `since` (solo movimientos): los de esa fecha en adelante. */
+  getDocs(userId: string, kind: 'profile' | 'account' | 'transaction', since?: string): Promise<Record<string, unknown>[]>
   /** Inserta si no existe. true = se insertó; false = ya había uno con ese id (aunque esté borrado). */
   insertDocIfAbsent(userId: string, kind: 'transaction', id: string, data: Record<string, unknown>): Promise<boolean>
 }
@@ -156,6 +156,55 @@ interface Draft {
   dedupKey: string
 }
 
+/** Lo que se carga una sola vez por envío (un SMS o un bloque de SMS) */
+interface UserCtx {
+  userId: string
+  profile: Record<string, unknown>
+  settings: SmsCaptureSettings
+  accounts: Record<string, unknown>[]
+  primary: Record<string, unknown> | undefined
+  mainCur: string
+}
+
+/** Movimiento anotado a mano (para no duplicarlo al cargar SMS viejos) */
+interface ManualTx {
+  id: string
+  type: string
+  amount: number
+  date: string
+}
+
+/** Opciones de la carga en bloque ("Cargar SMS del mes") */
+interface OneOpts {
+  /** Día en que llegó el mensaje según el iPhone: para SMS sin fecha en el texto */
+  fallbackDate?: string
+  /** Inicio del periodo (último día de pago): lo anterior se salta. En bloque, un SMS sin fecha también se salta. */
+  since?: string
+  /** Movimientos anotados a mano: si uno es igual (tipo, monto y ±1 día), el SMS queda "por revisar" como posible repetido */
+  manual?: { txs: ManualTx[]; used: Set<string> }
+}
+
+async function loadUser(token: string, store: IngestStore): Promise<{ ctx: UserCtx } | { fail: IngestResult }> {
+  let userId: string | null
+  try {
+    userId = await store.userForToken(await sha256Hex(token))
+  } catch (e) {
+    if (e instanceof RateLimited) return { fail: res(429, 'error', 'Demasiados SMS seguidos: espera unos minutos') }
+    throw e
+  }
+  if (!userId) return { fail: res(401, 'error', 'Código de Racha inválido: genera uno nuevo en la app') }
+
+  const [profile] = await store.getDocs(userId, 'profile')
+  if (!profile) return { fail: res(409, 'error', 'Termina de configurar Racha primero') }
+  const settings = (profile.smsCapture ?? {}) as SmsCaptureSettings
+  if (settings.enabled === false) return { fail: res(200, 'ignored', 'El registro desde SMS está apagado en Racha') }
+
+  const accounts = (await store.getDocs(userId, 'account')).filter((a) => !a.archived)
+  const primary = accounts.find((a) => a.isPrimary) || accounts[0]
+  const mainCur = String(profile.currency ?? primary?.currency ?? '')
+  return { ctx: { userId, profile, settings, accounts, primary, mainCur } }
+}
+
 export async function ingest(
   input: { token: string | null; text: unknown },
   store: IngestStore,
@@ -166,25 +215,28 @@ export async function ingest(
   if (!input.token) return res(401, 'error', 'Falta el código de Racha en el atajo')
   if (typeof input.text !== 'string' || !input.text.trim()) return res(400, 'error', 'El atajo no mandó el texto del SMS')
   if (input.text.length > MAX_TEXT) return res(413, 'error', 'El mensaje es demasiado largo')
-  const text = input.text
+  const loaded = await loadUser(input.token, store)
+  if ('fail' in loaded) return loaded.fail
+  return ingestOne(loaded.ctx, input.text, store, now, ai, fx)
+}
 
-  let userId: string | null
-  try {
-    userId = await store.userForToken(await sha256Hex(input.token))
-  } catch (e) {
-    if (e instanceof RateLimited) return res(429, 'error', 'Demasiados SMS seguidos: espera unos minutos')
-    throw e
-  }
-  if (!userId) return res(401, 'error', 'Código de Racha inválido: genera uno nuevo en la app')
+type OneResult = IngestResult & { reason?: 'old' | 'nodate' }
 
-  const [profile] = await store.getDocs(userId, 'profile')
-  if (!profile) return res(409, 'error', 'Termina de configurar Racha primero')
-  const settings = (profile.smsCapture ?? {}) as SmsCaptureSettings
-  if (settings.enabled === false) return res(200, 'ignored', 'El registro desde SMS está apagado en Racha')
-
-  const accounts = (await store.getDocs(userId, 'account')).filter((a) => !a.archived)
-  const primary = accounts.find((a) => a.isPrimary) || accounts[0]
-  const mainCur = String(profile.currency ?? primary?.currency ?? '')
+async function ingestOne(
+  ctx: UserCtx,
+  text: string,
+  store: IngestStore,
+  now: number,
+  ai?: SmsAi,
+  fx?: FxLookup,
+  opts: OneOpts = {},
+): Promise<OneResult> {
+  const { userId, profile, settings, accounts, primary, mainCur } = ctx
+  // Sin fecha en el SMS: la del mensaje (bloque) o, si llegó en vivo, hoy. En bloque sin ninguna fecha se salta.
+  const fallback = opts.fallbackDate ?? (opts.since ? '' : utcDay(now))
+  // Atajo: en bloque, lo que es de antes del periodo se salta sin gastar IA
+  const early = opts.since ? findSmsDate(text) : null
+  if (opts.since && early && early < opts.since) return { ...res(200, 'ignored', 'Es de antes de tu último pago'), reason: 'old' }
 
   // --- Camino 1: formato conocido ---
   const known = recognizeBankSms(text, { ownerNames: settings.ownerNames })
@@ -204,7 +256,7 @@ export async function ingest(
       note: p.note,
       hint: p.hint,
       // Algunos SMS (cheques) no traen fecha: el día en que llegó
-      date: p.date || utcDay(now),
+      date: p.date || fallback,
       time: p.time,
       balances: p.balances,
       balanceCurrency: p.balanceCurrency,
@@ -225,7 +277,7 @@ export async function ingest(
         counterparty: m.merchant || (m.type === 'gasto' ? 'Gasto' : 'Ingreso'),
         note: m.merchant || (m.type === 'gasto' ? 'Gasto' : 'Ingreso'),
         hint: 'compra',
-        date: findSmsDate(text) ?? utcDay(now),
+        date: findSmsDate(text) ?? fallback,
         dedupKey: textKey,
       }
       break
@@ -254,12 +306,15 @@ export async function ingest(
         counterparty: merchant || (ex.type === 'gasto' ? 'Gasto' : 'Ingreso'),
         note: merchant || (ex.type === 'gasto' ? 'Gasto' : 'Ingreso'),
         hint: 'compra',
-        date: findSmsDate(text) ?? utcDay(now),
+        date: findSmsDate(text) ?? fallback,
         dedupKey: textKey,
       }
       pending = { extraction: ex }
     }
   }
+
+  if (!draft.date) return { ...res(200, 'ignored', 'El SMS no trae fecha'), reason: 'nodate' }
+  if (opts.since && draft.date < opts.since) return { ...res(200, 'ignored', 'Es de antes de tu último pago'), reason: 'old' }
 
   const mappedId = draft.ref ? settings.accounts?.[draft.ref] : undefined
   const account = (mappedId && accounts.find((a) => a.id === mappedId)) || primary
@@ -353,12 +408,150 @@ export async function ingest(
     doc.pending = true
   }
 
+  // Carga en bloque: si ya anotaste uno igual a mano, queda "por revisar" (no se suma dos veces)
+  const pool = opts.manual
+  const twin =
+    pool && amount > 0
+      ? pool.txs.find((m) => !pool.used.has(m.id) && m.type === draft.type && Math.abs(m.amount - amount) <= 0.01 && dayGap(m.date, draft.date) <= 1)
+      : undefined
+  if (twin) {
+    pool!.used.add(twin.id)
+    doc.pending = true
+    doc.dupOf = twin.id
+  }
+
   const created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
-  if (!created) return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
+  if (!created) {
+    if (twin) pool!.used.delete(twin.id)
+    return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
+  }
   const what = draft.type === 'gasto' ? 'Gasto' : 'Ingreso'
+  if (twin) return res(201, 'pending', `🔁 ¿Repetido? ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}: ya anotaste uno igual a mano`, id)
   if (noRate && !pending) {
     return res(201, 'pending', `📩 Por revisar: ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}. No supimos la tasa ${draft.currency}→${accCur}: escribe el monto en Racha`, id)
   }
   if (pending) return res(201, 'pending', `📩 Por revisar: ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}. Confírmalo en Racha`, id)
   return res(201, 'created', `✓ ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}`, id)
+}
+
+const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
+
+/** Inicio del periodo actual según el día de pago (igual que payPeriod en src/lib/finance.ts). Sin día de pago: el 1 del mes. */
+export function periodStart(payday: unknown, today: string): string {
+  const [y, mo] = today.split('-').map(Number)
+  const m = mo - 1
+  const ymd = (yy: number, mm: number, d: number) => new Date(Date.UTC(yy, mm, d)).toISOString().slice(0, 10)
+  if (typeof payday !== 'number' || !Number.isInteger(payday) || payday < 1 || payday > 31) return ymd(y, m, 1)
+  const payDate = (yy: number, mm: number) => ymd(yy, mm, Math.min(payday, new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate()))
+  const thisMonth = payDate(y, m)
+  return today >= thisMonth ? thisMonth : payDate(y, m - 1)
+}
+
+/** Máximo de SMS por carga en bloque */
+export const MAX_BATCH = 400
+/** Máximo de SMS de bancos desconocidos que se le pasan a la IA por carga (el resto: lector genérico) */
+const MAX_BATCH_AI = 25
+const BATCH_PARALLEL = 6
+
+export interface BatchResult {
+  status: number
+  body: {
+    status: 'created' | 'ignored' | 'error'
+    message: string
+    created?: number
+    pending?: number
+    duplicate?: number
+    skipped?: number
+    since?: string
+  }
+}
+
+const isoDay = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : undefined)
+
+const shortDay = (d: string) => {
+  const [, m, day] = d.split('-').map(Number)
+  return `${day} de ${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][m - 1]}`
+}
+
+/**
+ * "Cargar SMS del mes": el atajo busca los SMS del banco de los últimos días (Atajos → Buscar mensajes) y los manda
+ * todos juntos. Se registran los que son desde tu último día de pago (`profile.payday`); los ya cargados se saltan
+ * (mismo id) y los que chocan con uno anotado a mano quedan "por revisar". Cuenta como un solo uso del código.
+ *   { messages: ["texto", …] | [{ text, date? }, …], today?: "YYYY-MM-DD" (día del iPhone) }
+ */
+export async function ingestBatch(
+  input: { token: string | null; messages: unknown; today?: unknown },
+  store: IngestStore,
+  now = Date.now(),
+  ai?: SmsAi,
+  fx?: FxLookup,
+): Promise<BatchResult> {
+  const fail = (status: number, message: string): BatchResult => ({ status, body: { status: 'error', message } })
+  if (!input.token) return fail(401, 'Falta el código de Racha en el atajo')
+  if (!Array.isArray(input.messages)) return fail(400, 'El atajo no mandó los mensajes')
+  if (input.messages.length > MAX_BATCH) return fail(413, `Son demasiados mensajes (máximo ${MAX_BATCH}): busca menos días`)
+  const items = input.messages
+    .map((m) => (typeof m === 'string' ? { text: m } : m && typeof m === 'object' ? (m as { text?: unknown; date?: unknown }) : {}))
+    .filter((m): m is { text: string; date?: unknown } => typeof m.text === 'string' && !!m.text.trim() && m.text.length <= MAX_TEXT)
+
+  const loaded = await loadUser(input.token, store)
+  if ('fail' in loaded) {
+    const f = loaded.fail
+    return { status: f.status, body: { status: f.body.status === 'ignored' ? 'ignored' : 'error', message: f.body.message } }
+  }
+  const ctx = loaded.ctx
+  const today = isoDay(input.today) ?? utcDay(now)
+  const since = periodStart(ctx.profile.payday, today)
+
+  // Anotados a mano desde un día antes del periodo (un SMS del día 25 puede chocar con uno anotado el 24)
+  const before = new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10)
+  const manual = (await store.getDocs(ctx.userId, 'transaction', before))
+    .filter(
+      (t) =>
+        t.source !== 'sms' &&
+        !t.pending &&
+        !t.checkpoint &&
+        (t.type === 'gasto' || t.type === 'ingreso') &&
+        typeof t.amount === 'number' &&
+        typeof t.date === 'string' &&
+        t.date >= before,
+    )
+    .map((t) => ({ id: String(t.id), type: String(t.type), amount: t.amount as number, date: t.date as string }))
+  const pool = { txs: manual, used: new Set<string>() }
+
+  let aiLeft = MAX_BATCH_AI
+  const cappedAi: SmsAi | undefined = ai && ((text, c) => (aiLeft-- > 0 ? ai(text, c) : Promise.reject(new Error('límite de IA'))))
+
+  const n = { created: 0, pending: 0, duplicate: 0, skipped: 0, errors: 0 }
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const it = items[next++]
+      try {
+        const r = await ingestOne(ctx, it.text, store, now, cappedAi, fx, { since, fallbackDate: isoDay(it.date), manual: pool })
+        const st = r.body.status
+        if (st === 'created') n.created++
+        else if (st === 'pending') n.pending++
+        else if (st === 'duplicate') n.duplicate++
+        else if (st === 'error') n.errors++
+        else n.skipped++
+      } catch {
+        n.errors++
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(BATCH_PARALLEL, items.length) }, worker))
+
+  const parts: string[] = []
+  if (n.created) parts.push(`${n.created} ${n.created === 1 ? 'movimiento cargado' : 'movimientos cargados'}`)
+  if (n.pending) parts.push(`${n.pending} por revisar`)
+  if (n.duplicate) parts.push(`${n.duplicate} ya ${n.duplicate === 1 ? 'estaba' : 'estaban'}`)
+  if (n.errors) parts.push(`${n.errors} con error`)
+  const desde = `Desde el ${shortDay(since)}`
+  const message = parts.length ? `📥 ${desde}: ${parts.join(' · ')}` : `${desde} no había gastos ni ingresos nuevos en los SMS`
+  const any = n.created + n.pending > 0
+  return {
+    status: any ? 201 : 200,
+    body: { status: any ? 'created' : n.errors && !n.duplicate ? 'error' : 'ignored', message, ...n, since },
+  }
 }

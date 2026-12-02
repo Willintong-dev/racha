@@ -9,11 +9,14 @@
  * Responde { status: 'created' | 'pending' | 'duplicate' | 'ignored' | 'error', message }. El atajo muestra `message`
  * como notificación solo cuando status = 'created' o 'error'.
  *
+ * En bloque ("Cargar SMS del mes", ver ingestBatch): { "messages": ["…", …], "today": "YYYY-MM-DD" }
+ * → { status, message, created, pending, duplicate, skipped, since }.
+ *
  * No usa el JWT de Supabase (el atajo no tiene sesión): se despliega con verify_jwt = false
  * (ver supabase/config.toml) y se autentica con el token. Escribe con service_role.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { ingest, makeFxLookup, MAX_TEXT, RateLimited, type IngestStore } from '../_shared/ingest.ts'
+import { ingest, ingestBatch, makeFxLookup, MAX_BATCH, MAX_TEXT, RateLimited, type IngestStore } from '../_shared/ingest.ts'
 import { makeSmsAi } from './ai.ts'
 
 /** IA para SMS de bancos desconocidos (solo si está el secreto ANTHROPIC_API_KEY) */
@@ -35,8 +38,10 @@ const store: IngestStore = {
     }
     return (data as string | null) ?? null
   },
-  async getDocs(userId, kind) {
-    const { data, error } = await db.from('user_docs').select('id,data').eq('user_id', userId).eq('kind', kind).eq('deleted', false)
+  async getDocs(userId, kind, since) {
+    let q = db.from('user_docs').select('id,data').eq('user_id', userId).eq('kind', kind).eq('deleted', false)
+    if (since) q = q.gte('data->>date', since)
+    const { data, error } = await q
     if (error) throw new Error(error.message)
     return (data ?? []).map((r) => ({ ...(r.data as Record<string, unknown>), id: r.id }))
   },
@@ -58,17 +63,26 @@ Deno.serve(async (req) => {
   const token = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') ?? '')?.[1] ?? null
 
   const raw = await req.text()
-  if (raw.length > MAX_TEXT * 2) return json(413, { status: 'error', message: 'El mensaje es demasiado largo' })
-  // JSON { text } o el SMS como texto plano
+  if (raw.length > MAX_TEXT * (MAX_BATCH + 1)) return json(413, { status: 'error', message: 'El mensaje es demasiado largo' })
+  // JSON { text }, JSON { messages } (en bloque) o el SMS como texto plano
   let text: unknown = raw
+  let batch: { messages: unknown; today?: unknown } | null = null
   try {
     const parsed = JSON.parse(raw)
-    if (parsed && typeof parsed === 'object') text = (parsed as { text?: unknown }).text
+    if (parsed && typeof parsed === 'object') {
+      if ('messages' in parsed) batch = parsed as { messages: unknown; today?: unknown }
+      else text = (parsed as { text?: unknown }).text
+    }
   } catch {
     /* texto plano */
   }
 
   try {
+    if (batch) {
+      const b = await ingestBatch({ token, messages: batch.messages, today: batch.today }, store, Date.now(), ai, fx)
+      return json(b.status, b.body)
+    }
+    if (typeof text === 'string' && text.length > MAX_TEXT * 2) return json(413, { status: 'error', message: 'El mensaje es demasiado largo' })
     const r = await ingest({ token, text }, store, Date.now(), ai, fx)
     return json(r.status, r.body)
   } catch (e) {

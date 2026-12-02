@@ -2,7 +2,8 @@
  * Pruebas de la Edge Function ingest-sms (su lógica, con un almacén en memoria que imita user_docs + sms_tokens).
  * Ejecutar: esbuild tests/ingest.test.ts --bundle --platform=node --outfile=ingest.test.mjs --format=esm && node ingest.test.mjs
  */
-import { ingest, RateLimited, sha256Hex, type IngestStore } from '../supabase/functions/_shared/ingest'
+import { ingest, ingestBatch, periodStart, RateLimited, sha256Hex, type IngestStore } from '../supabase/functions/_shared/ingest'
+import { payPeriod } from '../src/lib/finance'
 
 let failures = 0
 const ok = (c: boolean, m: string) => {
@@ -316,6 +317,72 @@ const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'CO
     return 'none'
   })
   ok(r.body.status === 'ignored' && aiCalls === 0, 'rechazo de otro banco: ignorado sin IA')
+}
+
+// --- Carga en bloque ("Cargar SMS del mes") ---
+{
+  // Inicio del periodo igual que en la app
+  const cases: [number | undefined, string][] = [
+    [25, '2026-12-02'],
+    [25, '2026-11-25'],
+    [25, '2026-11-24'],
+    [31, '2026-03-01'],
+    [31, '2026-02-28'],
+    [undefined, '2026-12-02'],
+    [25, '2026-01-10'],
+  ]
+  for (const [p, d] of cases) ok(periodStart(p, d) === payPeriod(p, d).start, `periodStart(${p}, ${d}) = ${periodStart(p, d)} (app: ${payPeriod(p, d).start})`)
+}
+{
+  const OLD = CARD.replace('30-Nov-26', '20-Nov-26').replace('84.50', '12.00')
+  const profile = {
+    userId: UID,
+    currency: 'QAR',
+    payday: 25,
+    smsCapture: { enabled: true, ownerNames: ['Willintong Ramirez Rodriguez'], accounts: { '2693': 'cur', SAV1: 'cur', '3001': 'cur', '3101': 'cur' } },
+  }
+  const s = await makeStore({ profile })
+  const r = await ingestBatch({ token: TOKEN, messages: [CARD, SALARY, CREDIT, OLD, OWN, '', 42], today: '2026-12-02' }, s, NOW)
+  ok(r.body.created === 3 && r.body.since === '2026-11-25', `bloque: 3 cargados desde el 25 (${JSON.stringify(r.body)})`)
+  ok(r.body.skipped === 2, `bloque: se salta el de antes del pago y el de tus cuentas (${r.body.skipped})`)
+  ok(r.status === 201 && r.body.message.startsWith('📥 Desde el 25 de nov: 3 movimientos cargados'), `bloque: mensaje (${r.body.message})`)
+  const again = await ingestBatch({ token: TOKEN, messages: [CARD, SALARY, CREDIT], today: '2026-12-02' }, s, NOW)
+  ok(again.body.created === 0 && again.body.duplicate === 3 && again.body.status === 'ignored', `bloque repetido: 3 ya estaban (${again.body.message})`)
+}
+{
+  // Ya anotado a mano: queda por revisar como posible repetido (y el segundo SMS igual no reusa el mismo)
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
+  s.docs.set(`${UID}|transaction|m1`, { data: { userId: UID, type: 'gasto', amount: 84.5, accountId: 'cash', date: '2026-11-29', note: 'Mercado' }, deleted: false })
+  const CARD2 = CARD.replace('at 20:25', 'at 21:40')
+  const r = await ingestBatch({ token: TOKEN, messages: [CARD, CARD2], today: '2026-12-02' }, s, NOW)
+  ok(r.body.pending === 1 && r.body.created === 1, `a mano: uno por revisar y el otro cargado (${JSON.stringify(r.body)})`)
+  const dups = [...s.docs.values()].filter((d) => d.data.dupOf === 'm1')
+  ok(dups.length === 1 && dups[0].data.pending === true, 'a mano: el repetido apunta al anotado y no cuenta')
+}
+{
+  // SMS sin fecha en el texto: usa la del mensaje; sin ninguna, se salta
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  let aiCalls = 0
+  const ai = async () => {
+    aiCalls++
+    return { type: 'gasto' as const, amountText: '30.00', currency: 'QAR', merchantText: 'Tienda', refText: '' }
+  }
+  const r = await ingestBatch(
+    { token: TOKEN, messages: [{ text: 'Compra QAR 30.00 en Tienda', date: '2026-11-28T10:00:00+03:00' }, 'Compra QAR 31.00 en Tienda'], today: '2026-12-02' },
+    s,
+    NOW,
+    ai,
+  )
+  const t = [...s.docs.values()].find((d) => d.data.source === 'sms')?.data
+  ok(r.body.pending === 1 && r.body.skipped === 1 && t?.date === '2026-11-28', `sin fecha: usa la del mensaje, sin ninguna se salta (${JSON.stringify(r.body)})`)
+  ok(aiCalls === 2, `sin fecha: IA llamada ${aiCalls}`)
+}
+{
+  const s = await makeStore()
+  const bad = await ingestBatch({ token: TOKEN, messages: 'hola' }, s, NOW)
+  ok(bad.status === 400, 'bloque: sin lista → 400')
+  const none = await ingestBatch({ token: null, messages: [] }, s, NOW)
+  ok(none.status === 401, 'bloque: sin código → 401')
 }
 
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')

@@ -47,6 +47,11 @@ export interface IngestStore {
   getDocs(userId: string, kind: 'profile' | 'account' | 'transaction', since?: string): Promise<Record<string, unknown>[]>
   /** Inserta si no existe. true = se insertó; false = ya había uno con ese id (aunque esté borrado). */
   insertDocIfAbsent(userId: string, kind: 'transaction', id: string, data: Record<string, unknown>): Promise<boolean>
+  /**
+   * Si hay uno con ese id que el usuario deshizo ("Deshacer la última carga": `undone: true`, no borrado), lo reemplaza.
+   * true = se revivió. Los borrados nunca se reviven.
+   */
+  reviveUndone?(userId: string, kind: 'transaction', id: string, data: Record<string, unknown>): Promise<boolean>
 }
 
 /**
@@ -414,7 +419,9 @@ async function ingestOne(
   const pool = opts.manual
   const twin =
     pool && amount > 0
-      ? pool.txs.find((m) => !pool.used.has(m.id) && m.type === draft.type && Math.abs(m.amount - amount) <= 0.01 && dayGap(m.date, draft.date) <= 1)
+      ? pool.txs.find(
+          (m) => m.id !== id && !pool.used.has(m.id) && m.type === draft.type && Math.abs(m.amount - amount) <= 0.01 && dayGap(m.date, draft.date) <= 1,
+        )
       : undefined
   if (twin) {
     pool!.used.add(twin.id)
@@ -422,7 +429,9 @@ async function ingestOne(
     doc.dupOf = twin.id
   }
 
-  const created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
+  let created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
+  // En bloque: si el usuario había deshecho una carga con este SMS, vuelve a entrar
+  if (!created && opts.since && store.reviveUndone) created = await store.reviveUndone(userId, 'transaction', id, doc)
   if (!created) {
     if (twin) pool!.used.delete(twin.id)
     return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
@@ -505,12 +514,13 @@ export async function ingestBatch(
   const today = isoDay(input.today) ?? utcDay(now)
   const since = periodStart(ctx.profile.payday, today)
 
-  // Anotados a mano desde un día antes del periodo (un SMS del día 25 puede chocar con uno anotado el 24)
+  // Lo que ya está registrado desde un día antes del periodo (un SMS del día 25 puede chocar con uno del 24):
+  // anotado a mano o llegado por otro SMS (p. ej. el salario registrado como transferencia a tu nombre)
   const before = new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10)
   const manual = (await store.getDocs(ctx.userId, 'transaction', before))
     .filter(
       (t) =>
-        t.source !== 'sms' &&
+        !t.undone &&
         !t.pending &&
         !t.checkpoint &&
         (t.type === 'gasto' || t.type === 'ingreso') &&

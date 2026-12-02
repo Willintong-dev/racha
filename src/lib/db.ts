@@ -69,6 +69,11 @@ export interface Transaction {
   /** Movimiento de SMS que el usuario ya revisó (confirmó o editó) */
   reviewed?: boolean
   /**
+   * Movimiento de una carga en bloque que el usuario deshizo ("Deshacer la última carga"). No cuenta en nada
+   * (useData lo deja fuera), pero, a diferencia de uno borrado, "Cargar SMS" lo puede volver a cargar.
+   */
+  undone?: boolean
+  /**
    * SMS de un banco que Racha aún no conoce: lo entendió la IA (o el lector genérico) y espera que el usuario
    * lo confirme. NO cuenta en saldos ni estadísticas hasta entonces (useData lo deja fuera de `txs`).
    */

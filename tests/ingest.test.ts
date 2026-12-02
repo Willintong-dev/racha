@@ -61,6 +61,12 @@ async function makeStore(opts: { profile?: Record<string, unknown> | null; accou
       docs.set(k, { data, deleted: false })
       return true
     },
+    async reviveUndone(userId, kind, id, data) {
+      const d = docs.get(key(userId, kind, id))
+      if (!d || d.deleted || d.data.undone !== true) return false
+      d.data = data
+      return true
+    },
   }
   return store
 }
@@ -421,6 +427,31 @@ const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'CO
   // Un cheque viejo (mensaje de antes del día de pago) se salta
   const old = await ingestBatch({ token: TOKEN, messages: [{ text: CHEQUE.replace('1000002', '999'), date: '2026-11-10' }], today: '2026-12-02' }, s, NOW)
   ok(old.body.created === 0 && old.body.skipped === 1, 'cheque de antes del pago: se salta')
+}
+
+// --- Deshacer y volver a cargar ---
+{
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  const first = await ingestBatch({ token: TOKEN, messages: [CARD, CREDIT], today: '2026-12-02' }, s, NOW)
+  ok(first.body.created === 2, 'carga inicial: 2')
+  // La app deshace la carga (undone: true) y además el usuario había borrado otro SMS
+  for (const d of s.docs.values()) if (d.data.source === 'sms') d.data = { ...d.data, undone: true }
+  const del = await ingestBatch({ token: TOKEN, messages: [SALARY], today: '2026-12-02' }, s, NOW)
+  const salId = [...s.docs.entries()].find(([, d]) => d.data.categoryId === 'salario')![0]
+  s.docs.get(salId)!.deleted = true
+  const again = await ingestBatch({ token: TOKEN, messages: [CARD, CREDIT, SALARY], today: '2026-12-02' }, s, NOW)
+  ok(del.body.created === 1 && again.body.created === 2 && again.body.duplicate === 1, `recarga: revive los deshechos, el borrado no (${again.body.message})`)
+  ok([...s.docs.values()].filter((d) => d.data.source === 'sms' && !d.deleted).every((d) => !d.data.undone), 'recarga: ya no quedan deshechos')
+}
+{
+  // El salario ya registrado por otro SMS (transferencia a tu nombre) no se suma dos veces
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  s.docs.set(`${UID}|transaction|sms_viejo`, {
+    data: { userId: UID, type: 'ingreso', amount: 14500, accountId: 'cur', date: '2026-11-25', note: 'Transferencia a Willintong', source: 'sms', categoryId: 'salario' },
+    deleted: false,
+  })
+  const r = await ingestBatch({ token: TOKEN, messages: [SALARY], today: '2026-12-02' }, s, NOW)
+  ok(r.body.pending === 1 && r.body.created === 0, `salario ya registrado por otro SMS: queda ¿Repetido? (${r.body.message})`)
 }
 
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')

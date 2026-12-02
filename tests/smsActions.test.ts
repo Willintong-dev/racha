@@ -75,7 +75,13 @@ async function main() {
   const last = await lastSmsImport(UID)
   ok(last?.at === 5000 && last.ids.sort().join() === 'sms_a,sms_b', `última carga: solo los SMS guardados juntos (${JSON.stringify(last)})`)
   await undoSmsImport(last!.ids)
-  ok(!(await db.transactions.get('sms_a')) && !!(await db.transactions.get('man_1')) && !!(await db.transactions.get('sms_c')), 'deshacer: borra la carga y no toca lo demás')
+  ok(
+    (await db.transactions.get('sms_a'))?.undone === true &&
+      (await db.transactions.get('sms_b'))?.undone === true &&
+      !(await db.transactions.get('man_1'))?.undone &&
+      !(await db.transactions.get('sms_c'))?.undone,
+    'deshacer: marca la carga como deshecha (no la borra) y no toca lo demás',
+  )
   ok((await lastSmsImport(UID))?.at === 3000, 'deshacer: la siguiente carga queda como la última')
 
   console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')

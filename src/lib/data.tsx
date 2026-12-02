@@ -67,7 +67,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         .where('userId')
         .equals(userId)
         .toArray()
-        .then((l) => l.sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : a.date < b.date ? 1 : -1))),
+        // Los de una carga deshecha no existen para la app (ver Transaction.undone)
+        .then((l) => l.filter((t) => !t.undone).sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : a.date < b.date ? 1 : -1))),
     [userId],
   )
   const txs = useMemo(() => allTxs?.filter(isMovement), [allTxs])

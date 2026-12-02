@@ -201,7 +201,7 @@ export async function lastSmsImport(userId: string): Promise<{ at: number; ids: 
   const sms = await db.transactions
     .where('userId')
     .equals(userId)
-    .filter((t) => t.source === 'sms')
+    .filter((t) => t.source === 'sms' && !t.undone)
     .toArray()
   const byAt = new Map<number, string[]>()
   for (const t of sms) byAt.set(t.createdAt, [...(byAt.get(t.createdAt) ?? []), t.id])
@@ -210,9 +210,12 @@ export async function lastSmsImport(userId: string): Promise<{ at: number; ids: 
   return best
 }
 
-/** Deshace una carga en bloque: borra esos movimientos (si se vuelven a cargar, salen como "ya estaban"). */
+/**
+ * Deshace una carga en bloque: esos movimientos quedan "deshechos" (no cuentan en nada). No se borran: así
+ * "Cargar SMS" los puede volver a cargar (un borrado, en cambio, nunca revive: ver ingest-sms).
+ */
 export async function undoSmsImport(ids: string[]) {
-  await db.transactions.bulkDelete(ids)
+  await db.transactions.where('id').anyOf(ids).modify({ undone: true })
 }
 
 /** "No es un movimiento": borra el "por revisar" (el SMS repetido no lo revive, ver ingest-sms). */

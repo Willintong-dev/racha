@@ -62,9 +62,23 @@ struct CargarSmsIntent: AppIntent {
     var mensajes: [String]
 
     /// Fecha en que llegó cada mensaje (Message • Date), en el mismo orden. Los cheques de CBQ no traen fecha
-    /// en el texto: sin esto se saltan.
+    /// en el texto: sin esto se saltan. Se recibe como texto (Atajos siempre puede convertir una fecha a texto,
+    /// en el formato del iPhone) y se lee con NSDataDetector.
     @Parameter(title: "Fechas")
-    var fechas: [Date]?
+    var fechas: [String]?
+
+    /// "2026-12-01", "Dec 1, 2026 at 3:00 PM", "1 dic 2026, 15:00"… → Date
+    private func leerFecha(_ texto: String) -> Date? {
+        let t = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return nil }
+        if let d = ISO8601DateFormatter().date(from: t) { return d }
+        let iso = DateFormatter()
+        iso.locale = Locale(identifier: "en_US_POSIX")
+        iso.dateFormat = "yyyy-MM-dd"
+        if t.count >= 10, let d = iso.date(from: String(t.prefix(10))) { return d }
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
+        return detector?.firstMatch(in: t, options: [], range: NSRange(t.startIndex..., in: t))?.date
+    }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let defaults = UserDefaults.standard
@@ -81,17 +95,24 @@ struct CargarSmsIntent: AppIntent {
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd"
 
-        // Cada SMS con su fecha (solo si el atajo mandó una por mensaje; si no, sin fecha)
-        let dias = fechas ?? []
-        let conFecha = dias.count == mensajes.count
+        // Cada SMS con su fecha. Las dos listas salen de los mismos mensajes y en el mismo orden: se emparejan por
+        // posición. Si llegan menos fechas que mensajes, los que no tienen fecha van sin ella (el servidor usa la
+        // del texto del SMS, si la trae). Una sola fecha para muchos mensajes no se usa (sería un error del atajo).
+        let dias = (fechas ?? []).map { leerFecha($0) }
+        let usarFechas = dias.count == mensajes.count || dias.count > 1
         var textos: [[String: String]] = []
+        var fechasUsadas = 0
         for (i, texto) in mensajes.enumerated() where !texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             var item = ["text": texto]
-            if conFecha { item["date"] = fmt.string(from: dias[i]) }
+            if usarFechas, i < dias.count, let d = dias[i] {
+                item["date"] = fmt.string(from: d)
+                fechasUsadas += 1
+            }
             textos.append(item)
         }
+        let recibido = "Recibí \(mensajes.count) mensajes y \(fechas?.count ?? 0) fechas (\(fechasUsadas) leídas)"
         if textos.isEmpty {
-            let msg = "No encontré SMS del banco: revisa el remitente en el atajo"
+            let msg = "No encontré SMS del banco: revisa el filtro del atajo\n\(recibido)"
             return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
         }
 
@@ -102,7 +123,7 @@ struct CargarSmsIntent: AppIntent {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["messages": textos, "today": fmt.string(from: Date())])
 
-        let msg: String
+        var msg: String
         var status = "error"
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
@@ -113,6 +134,7 @@ struct CargarSmsIntent: AppIntent {
         } catch {
             msg = "Sin conexión: no se cargaron los SMS"
         }
+        msg += "\n\(recibido)"
         await RachaNotifier.post(status: status, message: msg, batch: true)
         return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
     }

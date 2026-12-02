@@ -301,10 +301,10 @@ export function Profile() {
                 Hoy puedes gastar <b className="text-ink">{money(autoLimit)}</b> en el día a día.
               </p>
               <p className="mt-2">
-                Se calcula solo cada mañana: lo libre que te queda hasta tu próximo pago, repartido entre los días que faltan. Si un día gastas menos, lo que
+                Se calcula solo cada mañana: lo que de verdad te queda (lo que entró menos lo que salió desde tu día de pago, menos tu ahorro), repartido entre los días que faltan. Si un día gastas menos, lo que
                 sobra se suma a los próximos días; si te pasas, se descuenta.
               </p>
-              <p className="mt-2">Para cambiarlo, ajusta tu ingreso, gastos fijos, presupuestos o ahorro.</p>
+              <p className="mt-2">Los gastos fijos lo bajan cuando los pagas. Para cambiarlo, registra tus ingresos y gastos o ajusta tu ahorro.</p>
             </div>
           ) : (
             <LimitEditor onDone={() => setLimitOpen(false)} />

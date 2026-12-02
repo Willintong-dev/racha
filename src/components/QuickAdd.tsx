@@ -270,7 +270,7 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
         <CategoryPicker key={mode} kind={mode} value={categoryId} onChange={setCategoryId} usage={usage} />
       )}
       {mode === "gasto" && categoryId && fixedCats.has(categoryId) && (
-        <p className="-mt-2 text-center text-xs font-bold text-muted">📌 Gasto fijo: ya está en tu presupuesto mensual, no cuenta en tu límite diario.</p>
+        <p className="-mt-2 text-center text-xs font-bold text-muted">📌 Gasto fijo: se resta de lo que te queda y lo marca como pagado, pero no cuenta como “te pasaste” del límite de hoy.</p>
       )}
 
       <NumPad compact value={cross && field === 'to' ? toAmount : amount} onChange={cross && field === 'to' ? setToAmount : setAmount} />
@@ -308,7 +308,7 @@ function QuickAddForm({ opts, onClose }: { opts: QuickAddOptions; onClose: () =>
         )}
       </div>
       {mode === 'gasto' && oneOff && (
-        <p className="-mt-1 text-center text-xs font-bold text-muted">1️⃣ Pago único: baja el saldo de tu cuenta, pero no cuenta en tu día a día ni en tus presupuestos.</p>
+        <p className="-mt-1 text-center text-xs font-bold text-muted">1️⃣ Pago único: se resta de lo que te queda, pero no cuenta como “te pasaste” ni en tus presupuestos.</p>
       )}
 
       <AnimatePresence>

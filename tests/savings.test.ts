@@ -41,7 +41,7 @@ async function main() {
   {
     const b = monthBalance({ profile: P0, debts: [], txs: [], toMain: id, convert: conv, today: TODAY })!
     ok(near(b.saving, 1_000) && !b.savingDecided, `sin decidir: ahorro = 10% = 1.000 (${b.saving})`)
-    ok(near(b.budget, 6_000), `sin decidir: día a día = 10.000 − 3.000 − 1.000 = 6.000 (${b.budget})`)
+    ok(near(b.budget, 9_000), `sin decidir: para gastar = 10.000 − 1.000 = 9.000 (el arriendo se resta al pagarlo) (${b.budget})`)
     ok(near(dayToDayBudget(P0, [], conv, '2026-11-25'), 6_000), 'dayToDayBudget sin decisión = 6.000')
     ok(near(dayToDayBudget(P0, [], conv), 6_000), 'dayToDayBudget sin periodo usa el %')
     ok(savingLabel(P0, plannedSaving(P0, '2026-11-25')) === '− Ahorro (10%)', 'etiqueta sin decidir: "− Ahorro (10%)"')
@@ -52,21 +52,21 @@ async function main() {
     const P = { ...P0, savings: [decision('2026-11-25', '2026-12-24', 0)] }
     const b = monthBalance({ profile: P, debts: [], txs: [], toMain: id, convert: conv, today: TODAY })!
     ok(b.saving === 0 && b.savingDecided, 'este mes no: ahorro 0 y decidido')
-    ok(near(b.budget, 7_000), `este mes no: día a día = 7.000 (${b.budget})`)
+    ok(near(b.budget, 10_000), `este mes no: para gastar = 10.000 (${b.budget})`)
     ok(savingLabel(P, { amount: b.saving, decided: b.savingDecided }) === '− Ahorro (este mes no)', 'etiqueta: "− Ahorro (este mes no)"')
-    const limNo = makeLimitOf({ profile: P, debts: [], byDay: new Map(), convert: conv })
-    const limPct = makeLimitOf({ profile: P0, debts: [], byDay: new Map(), convert: conv })
+    const limNo = makeLimitOf({ profile: P, txs: [], toMain: id })
+    const limPct = makeLimitOf({ profile: P0, txs: [], toMain: id })
     // 1 dic: quedan 24 días (1–24 dic)
-    ok(limNo(TODAY) === Math.floor(7_000 / 24) && limPct(TODAY) === Math.floor(6_000 / 24), `límite de hoy sube: ${limPct(TODAY)} → ${limNo(TODAY)}`)
+    ok(limNo(TODAY) === Math.floor(10_000 / 24) && limPct(TODAY) === Math.floor(9_000 / 24), `límite de hoy sube: ${limPct(TODAY)} → ${limNo(TODAY)}`)
     // La decisión vale solo para SU periodo: el periodo siguiente vuelve al % completo
-    ok(limNo('2026-12-25') === Math.floor(6_000 / 31), `periodo siguiente sin decidir vuelve al 10% (${limNo('2026-12-25')})`)
+    ok(limNo('2026-12-25') === Math.floor(9_000 / 31), `periodo siguiente sin decidir vuelve al 10% (${limNo('2026-12-25')})`)
   }
 
   // --- Otro monto (menor) ------------------------------------------------------------------------
   {
     const P = { ...P0, savings: [decision('2026-11-25', '2026-12-24', 400)] }
     const b = monthBalance({ profile: P, debts: [], txs: [], toMain: id, convert: conv, today: TODAY })!
-    ok(near(b.saving, 400) && near(b.budget, 6_600), `otro monto 400: día a día = 6.600 (${b.budget})`)
+    ok(near(b.saving, 400) && near(b.budget, 9_600), `otro monto 400: para gastar = 9.600 (${b.budget})`)
     ok(savingLabel(P, { amount: b.saving, decided: true }) === '− Ahorro (este mes)', 'etiqueta con monto distinto: "− Ahorro (este mes)"')
     ok(savingLabel(P, { amount: 1_000, decided: true }) === '− Ahorro (10%)', 'decidir el mismo % mantiene "(10%)"')
     const rec = recommendExtra({ income: 10_000, debtsMonthly: 0, fixed: 3_000, savingsPct: 10, saving: 400 })!

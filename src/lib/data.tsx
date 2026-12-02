@@ -86,8 +86,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const streak = useMemo(() => computeStreak(profile?.checkIns, profile?.frozenDays, today), [profile?.checkIns, profile?.frozenDays, today])
   const byDay = useMemo(() => variableByDay(txs ?? [], toMain, fixedCats), [txs, toMain, fixedCats])
   const limitOf = useMemo(
-    () => (profile && debts ? makeLimitOf({ profile, debts, byDay, convert }) : () => undefined),
-    [profile, debts, byDay, convert],
+    () => (profile && txs ? makeLimitOf({ profile, txs, toMain }) : () => undefined),
+    [profile, txs, toMain],
   )
   const overDays = useMemo(() => overLimitDays(byDay, limitOf), [byDay, limitOf])
   const level = useMemo(() => levelFromXp(profile?.xp ?? 0), [profile?.xp])

@@ -47,7 +47,8 @@ export function MonthCard() {
   const s = STATUS[b.status]
   const over = b.remaining < 0
   const max = Math.max(b.budget, 0)
-  const spentPct = max > 0 ? Math.min(b.variableSpent / max, 1) : b.variableSpent > 0 ? 1 : 0
+  const spentPct = max > 0 ? Math.min(b.totalOut / max, 1) : b.totalOut > 0 ? 1 : 0
+  const pending = b.due.filter((d) => !d.paid)
   const pacePct = b.day / b.daysInMonth
   const bigValue = Math.abs(b.remaining)
   const spring = reduce ? { duration: 0 } : { type: 'spring' as const, damping: 22, stiffness: 90 }
@@ -92,7 +93,7 @@ export function MonthCard() {
         <div className="absolute top-3.5 bottom-[-2px] w-0.5 rounded bg-ink/80" style={{ left: `${pacePct * 100}%` }} aria-hidden />
       </div>
       <div className="mt-1 flex justify-between text-xs text-muted tabular-nums">
-        <span>Gastado {money(b.variableSpent)}</span>
+        <span>Salió {money(b.totalOut)}</span>
         <span>de {money(max)}</span>
       </div>
 
@@ -112,11 +113,27 @@ export function MonthCard() {
             Puedes gastar <b className="text-ink">{money(b.perDayLeft)}/día</b> {b.daysLeft === 1 ? 'hoy, último día antes del pago' : `los ${b.daysLeft} días que quedan`}
           </>
         ) : b.budget <= 0 ? (
-          'Tus gastos fijos, cuotas y ahorro ya usan todo tu ingreso.'
+          'Tu ahorro usa todo lo que entró este periodo.'
         ) : (
           `Trata de no sumar más gastos del día a día ${b.daysLeft === 1 ? 'hoy' : `en los ${b.daysLeft} días que quedan`}.`
         )}
       </p>
+
+      {pending.length > 0 && (
+        <div className="mt-3 rounded-2xl bg-white/5 p-3">
+          <p className="text-xs font-bold text-muted">
+            📌 Por pagar este mes: <b className="text-ink">{money(b.duePending)}</b>
+            {b.remaining >= 0 && b.remaining < b.duePending && <span className="text-warn"> · no te alcanza con lo que te queda</span>}
+          </p>
+          <ul className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
+            {b.due.map((d) => (
+              <li key={d.id} className={`rounded-full px-2 py-0.5 font-semibold ${d.paid ? 'bg-good/15 text-good' : 'bg-card2 text-ink'}`}>
+                {d.paid ? '✓' : d.emoji} {d.name} {money(d.paid ? (d.paidAmount ?? d.amount) : d.amount)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <AnimatePresence initial={false}>
         {open && (
@@ -127,32 +144,30 @@ export function MonthCard() {
             className="overflow-hidden"
           >
             <div className="mt-3 border-t border-line pt-2 text-xs tabular-nums">
-              <HowLine label="Ingreso mensual" value={money(b.income)} />
-              <HowLine label="− Gastos fijos" value={money(b.fixed)} />
-              <HowLine label="− Cuotas de deudas" value={money(b.debts)} />
+              <HowLine label={b.salaryArrived ? 'Ingresos del periodo' : 'Ingreso esperado (aún no llega el sueldo)'} value={money(b.incomeUsed)} />
               <HowLine label={savingLabel(profile, { amount: b.saving, decided: b.savingDecided })} value={money(b.saving)} />
               <div className="my-1 h-px bg-line" />
-              <HowLine label="= Para el día a día" value={money(b.budget)} strong />
-              <HowLine label={`− Gastado desde el ${shortDate(b.period.start)}`} value={money(b.variableSpent)} />
+              <HowLine label="= Para gastar" value={money(b.budget)} strong />
+              <HowLine label="− Fijos y presupuestos pagados" value={money(b.fixedSpent)} />
+              <HowLine label="− Gastos del día a día" value={money(b.variableSpent)} />
+              {b.oneOffSpent > 0 && <HowLine label="− Pagos únicos" value={money(b.oneOffSpent)} />}
+              {b.debtPaid > 0 && <HowLine label="− Abonos a deudas" value={money(b.debtPaid)} />}
               <div className="my-1 h-px bg-line" />
               <HowLine label={over ? '= Te pasaste por' : '= Te queda'} value={money(Math.abs(b.remaining))} strong />
-              {b.oneOffSpent > 0 && (
-                <p className="mt-2 text-muted">
-                  1️⃣ Pagos únicos este periodo: <b className="text-ink">{money(b.oneOffSpent)}</b> (salieron de tu cuenta, pero no cuentan aquí).
-                </p>
-              )}
               <p className="mt-2 text-muted">
-                No cuenta lo que gastas en tus categorías de gastos fijos
-                {b.fixedSpent > 0 ? ` (llevas ${money(b.fixedSpent)})` : ''}
-                {b.debtPaid > 0 ? ` ni lo que abonas a deudas (${money(b.debtPaid)} en este periodo)` : ''}.
+                Es lo que entró menos lo que salió desde el {shortDate(b.period.start)}. Los pagos fijos que aún no registras no se restan: los ves
+                arriba en “Por pagar”. Los pagos únicos sí se restan, pero no cuentan como “te pasaste” en tu racha.
               </p>
               <p className="mt-1 text-muted">
                 Límite de hoy: <b className="text-ink">{money(b.todayLimit)}</b>. Se recalcula cada mañana con lo que te queda: si un día gastas menos, los
                 siguientes suben; si te pasas, bajan.
               </p>
-              <p className="mt-1 text-muted">
-                Ingresos registrados en este periodo: <b className="text-ink">{money(b.incomeReceived)}</b> de {money(b.income)} esperados.
-              </p>
+              {!b.salaryArrived && (
+                <p className="mt-1 text-muted">
+                  Ingresos registrados: <b className="text-ink">{money(b.incomeReceived)}</b>. Mientras no llega el sueldo, contamos con tu ingreso mensual de{' '}
+                  {money(b.income)}.
+                </p>
+              )}
             </div>
           </motion.div>
         )}

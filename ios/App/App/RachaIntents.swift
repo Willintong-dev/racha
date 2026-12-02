@@ -61,6 +61,11 @@ struct CargarSmsIntent: AppIntent {
     @Parameter(title: "Mensajes")
     var mensajes: [String]
 
+    /// Fecha en que llegó cada mensaje (Message • Date), en el mismo orden. Los cheques de CBQ no traen fecha
+    /// en el texto: sin esto se saltan.
+    @Parameter(title: "Fechas")
+    var fechas: [Date]?
+
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let defaults = UserDefaults.standard
         guard
@@ -71,16 +76,24 @@ struct CargarSmsIntent: AppIntent {
             let msg = "Abre Racha → Registro desde SMS y actívalo"
             return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
         }
-        let textos = mensajes.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if textos.isEmpty {
-            let msg = "No encontré SMS del banco: revisa el remitente en el atajo"
-            return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
-        }
-
         let fmt = DateFormatter()
         fmt.calendar = Calendar(identifier: .gregorian)
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd"
+
+        // Cada SMS con su fecha (solo si el atajo mandó una por mensaje; si no, sin fecha)
+        let dias = fechas ?? []
+        let conFecha = dias.count == mensajes.count
+        var textos: [[String: String]] = []
+        for (i, texto) in mensajes.enumerated() where !texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            var item = ["text": texto]
+            if conFecha { item["date"] = fmt.string(from: dias[i]) }
+            textos.append(item)
+        }
+        if textos.isEmpty {
+            let msg = "No encontré SMS del banco: revisa el remitente en el atajo"
+            return .result(value: msg, dialog: IntentDialog(stringLiteral: msg))
+        }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

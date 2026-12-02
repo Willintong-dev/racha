@@ -498,11 +498,12 @@ function LoadMonth({ since }: { since: string }) {
             Abre <b>Atajos</b> → <b>+</b>. Llámalo exactamente <b>{LOAD_SHORTCUT}</b>.
           </li>
           <li>
-            Agrega la acción <b>Buscar mensajes</b> (Find Messages). Filtros: <b>Remitente</b> es tu banco (p. ej. CbSMS) y <b>Fecha</b> está en
-            los últimos <b>40 días</b>. No agregues «Leído»: si no, se salta los que no has abierto.
+            Agrega la acción <b>Buscar mensajes</b> (Find Messages). Filtros: <b>Fecha</b> está en los últimos <b>50 días</b> y <b>Cuerpo</b> (Body)
+            contiene <b>{'QAR'}</b> (la moneda de tus SMS). No agregues «Leído»: si no, se salta los que no has abierto.
           </li>
           <li>
-            Agrega la acción <b>Cargar SMS del mes en Racha</b> y en <b>Mensajes</b> pon la variable <b>Mensajes</b> del paso anterior.
+            Agrega la acción <b>Cargar SMS del mes en Racha</b>. En <b>Mensajes</b> pon <b>Mensajes</b> y tócalo → <b>Cuerpo</b> (Body). En{' '}
+            <b>Fechas</b> pon <b>Mensajes</b> y tócalo → <b>Fecha</b> (Date). Sin las fechas, los cheques no entran.
           </li>
           <li>Listo: vuelve aquí y toca el botón. Racha solo registra los que son desde tu último día de pago.</li>
         </Steps>

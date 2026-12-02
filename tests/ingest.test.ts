@@ -385,5 +385,43 @@ const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'CO
   ok(none.status === 401, 'bloque: sin código → 401')
 }
 
+// --- Publicidad del banco y fechas futuras (pasó: promo de iPay quedó como gasto de 450.000) ---
+{
+  const PROMO_SMS =
+    'QAR 450,000 up for grabs! Make a transfer with iPay today and get entered into our cash prize draws. Also enjoy 0 fees on transfers of QAR 1,000+. Offer ends 12 Jan 2027. T&Cs apply.'
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  let aiCalls = 0
+  const ai = async () => {
+    aiCalls++
+    return { type: 'gasto' as const, amountText: '450,000', currency: 'QAR', merchantText: 'transfer', refText: '' }
+  }
+  const r = await ingest({ token: TOKEN, text: PROMO_SMS }, s, NOW, ai)
+  ok(r.body.status === 'ignored' && aiCalls === 0, `promo: ignorada sin IA (${r.body.message})`)
+  const b = await ingestBatch({ token: TOKEN, messages: [PROMO_SMS, CARD], today: '2026-12-02' }, s, NOW, ai)
+  ok(b.body.created === 1 && b.body.pending === 0, `promo en bloque: solo entra la compra (${b.body.message})`)
+  // Formato desconocido con fecha del futuro: no se registra
+  const fut = await ingest({ token: TOKEN, text: 'Compra QAR 30.00 en Tienda el 12-Mar-27' }, s, NOW, async () => ({ type: 'gasto' as const, amountText: '30.00', currency: 'QAR', merchantText: 'Tienda', refText: '' }))
+  ok(fut.body.status === 'ignored', `fecha futura: ignorado (${fut.body.message})`)
+  // Las compras normales de CBQ siguen entrando
+  ok((await ingest({ token: TOKEN, text: SALARY }, s, NOW)).body.status === 'created', 'salario: sigue entrando')
+}
+
+// --- Cheques en bloque: el SMS no trae fecha → la del mensaje (como manda el atajo con "Fechas") ---
+{
+  const CHEQUE = 'Cheque number 1000002\nfor QAR 7,072.00\nhas been debited\nfrom your account xxx40113001 to MAIN BRANCH.\nBalance QAR 5,899.43\nIf Suspicious call 44495095'
+  const CHEQUE2 = CHEQUE.replace('1000002', '1000001').replace('7,072.00', '4,250.00').replace('5,899.43', '1,649.43')
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  const r = await ingestBatch(
+    { token: TOKEN, messages: [{ text: CHEQUE, date: '2026-12-01' }, { text: CHEQUE2, date: '2026-12-01' }, { text: CARD, date: '2026-11-30' }], today: '2026-12-02' },
+    s,
+    NOW,
+  )
+  const cheques = [...s.docs.values()].map((d) => d.data).filter((d) => String(d.note).startsWith('Cheque'))
+  ok(r.body.created === 3 && cheques.length === 2 && cheques.every((c) => c.date === '2026-12-01'), `cheques con la fecha del mensaje (${r.body.message})`)
+  // Un cheque viejo (mensaje de antes del día de pago) se salta
+  const old = await ingestBatch({ token: TOKEN, messages: [{ text: CHEQUE.replace('1000002', '999'), date: '2026-11-10' }], today: '2026-12-02' }, s, NOW)
+  ok(old.body.created === 0 && old.body.skipped === 1, 'cheque de antes del pago: se salta')
+}
+
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
 if (failures) process.exit(1)

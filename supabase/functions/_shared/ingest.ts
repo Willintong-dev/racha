@@ -315,6 +315,8 @@ async function ingestOne(
 
   if (!draft.date) return { ...res(200, 'ignored', 'El SMS no trae fecha'), reason: 'nodate' }
   if (opts.since && draft.date < opts.since) return { ...res(200, 'ignored', 'Es de antes de tu último pago'), reason: 'old' }
+  // Un movimiento no puede ser del futuro: es la fecha de otra cosa (fin de una promo, vencimiento). 1 día de margen por zona horaria.
+  if (draft.date > utcDay(now + 86_400_000)) return res(200, 'ignored', 'La fecha del SMS es del futuro: no es un movimiento')
 
   const mappedId = draft.ref ? settings.accounts?.[draft.ref] : undefined
   const account = (mappedId && accounts.find((a) => a.id === mappedId)) || primary

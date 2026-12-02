@@ -74,7 +74,16 @@ export interface ParseOpts {
 }
 
 /** Mensajes que NO son un movimiento aunque traigan un monto */
-const IGNORE = /\b(declined|rejected|not approved|insufficient|OTP|one[- ]time password|verification code|rechazad[ao]|clave din[aá]mica)\b/i
+const REJECTED = /\b(declined|rejected|not approved|insufficient|OTP|one[- ]time password|verification code|rechazad[ao]|clave din[aá]mica)\b/i
+
+/**
+ * Publicidad del banco: trae montos ("QAR 450,000 up for grabs!") pero no es un movimiento. Un SMS de compra o
+ * abono nunca dice esto. (Pasó: CBQ mandó una promo de iPay, quedó "por revisar" y al confirmarla restó 450.000.)
+ */
+const PROMO =
+  /(\bup for grabs\b|\bT&Cs?\s+apply|\bterms (and|&) conditions\b|\boffer (ends|valid)\b|\bcash prize|\bprize draw|\bentered into\b|\bchance to win\b|\blimited time\b|\bdon'?t miss\b|\baplican? (t[eé]rminos|condiciones)\b|\bsorteo\b|\bparticipa (ya|ahora)\b)/i
+
+const IGNORE = { test: (t: string) => REJECTED.test(t) || PROMO.test(t) }
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,

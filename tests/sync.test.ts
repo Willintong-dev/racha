@@ -19,6 +19,7 @@ import {
   pullRemote,
   supabaseRemote,
   syncOnce,
+  evictOtherUsers,
   type DocRow,
   type PullCursor,
   type PullProgress,
@@ -637,6 +638,75 @@ async function main() {
     await d2.meta.delete(`ownerFix1:${R}`)
     await pullRemote(d2, new FakeRemote(s), R)
     ok((await d2.transactions.get('sms_x'))?.userId === R, 'un dispositivo ya pisado se repara solo en la siguiente sincronización')
+  }
+
+  // --- Un solo usuario de la nube guardado por dispositivo ----------------------------------------------
+  {
+    const s = new Store()
+    const R = 'ev-real'
+    const P = 'ev-prueba'
+    s.write(R, [{ kind: 'profile', id: R, deleted: false, data: prof(R, 'Real') as unknown as Record<string, unknown> }, txDoc('sms_e', 10), txDoc('r_only', 3)])
+    s.write(P, [{ kind: 'profile', id: P, deleted: false, data: prof(P, 'Prueba') as unknown as Record<string, unknown> }, txDoc('sms_e', 10)])
+    const d = new RachaDB('dev-evict')
+    const mine = async (u: string) => (await d.transactions.where('userId').equals(u).primaryKeys()).sort().join(',')
+    await d.localUsers.add({ id: 'loc1', email: 'loc@x', name: 'Local', createdAt: 1 } as never)
+    await d.transactions.add({ ...(txDoc('loc_tx', 1).data as object), id: 'loc_tx', userId: 'loc1' } as never)
+
+    d.syncUserId = R
+    await syncOnce(d, new FakeRemote(s), R)
+    ok((await mine(R)) === 'r_only,sms_e', 'real bajada')
+
+    d.syncUserId = P
+    await syncOnce(d, new FakeRemote(s), P)
+    ok((await mine(R)) === '' && !(await d.profiles.get(R)), 'al entrar Prueba, los datos ya subidos de la real se borran de este dispositivo')
+    ok(!(await d.meta.get(`pulledOnce:${R}`)) && !(await d.meta.get(`seeded:${R}`)), 'y sus marcas de bajada se reinician')
+    ok((await mine('loc1')) === 'loc_tx', 'los usuarios locales (sin nube) no se tocan')
+    ok((await mine(P)) === 'sms_e', 'Prueba tiene lo suyo')
+    ok((await d.outbox.where('userId').equals(R).count()) === 0, 'borrar la otra cuenta no encola borrados hacia la nube')
+
+    // Con cambios sin subir, la otra cuenta NO se borra
+    await d.outbox.add({ userId: P, kind: 'transaction', id: 'sms_e', deleted: false, ts: Date.now() })
+    d.syncUserId = R
+    const ev = await evictOtherUsers(d, R)
+    ok(ev.length === 0 && (await mine(P)) === 'sms_e', 'una cuenta con cambios pendientes se conserva')
+    await d.outbox.where('userId').equals(P).delete()
+
+    // Volver a la real: bajada completa, todo de vuelta
+    await syncOnce(d, new FakeRemote(s), R)
+    ok((await mine(R)) === 'r_only,sms_e' && (await d.profiles.get(R))?.name === 'Real', `al volver, la real baja completa (${await mine(R)})`)
+    ok((await mine(P)) === '', 'y Prueba se fue del dispositivo')
+    ok(s.sorted(R).filter((x) => x.deleted).length === 0 && s.sorted(P).filter((x) => x.deleted).length === 0, 'nada se borró en la nube')
+  }
+
+  // --- Cambio pendiente de A sobre un SMS que B pisó y luego se borró del dispositivo: nunca se sube como borrado ---
+  {
+    const s = new Store()
+    const A = 'tomb-a'
+    const B = 'tomb-b'
+    s.write(A, [{ kind: 'profile', id: A, deleted: false, data: prof(A, 'A') as unknown as Record<string, unknown> }, txDoc('sms_t', 18)])
+    s.write(B, [{ kind: 'profile', id: B, deleted: false, data: prof(B, 'B') as unknown as Record<string, unknown> }, txDoc('sms_t', 18)])
+    const d = new RachaDB('dev-tomb')
+    d.syncUserId = A
+    await syncOnce(d, new FakeRemote(s), A)
+    // A edita sms_t sin conexión (queda en la cola) y cambia a B
+    await d.transactions.update('sms_t', { note: 'editado' })
+    ok((await d.outbox.where('userId').equals(A).count()) === 1, 'el cambio de A queda en la cola')
+    d.syncUserId = B
+    await syncOnce(d, new FakeRemote(s), B)
+    ok((await d.transactions.get('sms_t'))?.userId === B, 'B pisa la copia local de sms_t')
+    // A vuelve: B (ya subido) se borra del dispositivo y la fila de A no está
+    d.syncUserId = A
+    await syncOnce(d, new FakeRemote(s), A)
+    ok(!s.get(A, 'transaction', 'sms_t')!.deleted, 'sms_t de A NO se borra en la nube')
+    await syncOnce(d, new FakeRemote(s), A)
+    ok((await d.transactions.get('sms_t'))?.userId === A, `y A recupera su sms_t con la bajada completa (${(await d.transactions.get('sms_t'))?.userId})`)
+
+    // Una cuenta que nunca sincronizó en este dispositivo (sin "seeded") no se borra
+    const d2 = new RachaDB('dev-noseed')
+    await d2.transactions.add({ ...(txDoc('old_tx', 1).data as object), id: 'old_tx', userId: 'old-user' } as never)
+    d2.syncUserId = A
+    await syncOnce(d2, new FakeRemote(s), A)
+    ok(!!(await d2.transactions.get('old_tx')), 'datos de una cuenta que nunca subió nada se conservan')
   }
 
   if (failures) {

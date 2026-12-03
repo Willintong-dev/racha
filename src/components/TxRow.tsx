@@ -81,7 +81,7 @@ export function TxRow({ tx }: { tx: Transaction }) {
         <p className="truncate font-bold">{tx.note && tx.type !== 'ajuste' ? tx.note : v.title}</p>
         <p className="truncate text-xs text-muted">
           {tx.pending && tx.dupOf ? (
-            <span className="mr-1 rounded-md bg-warn/20 px-1.5 py-px text-[10px] font-extrabold text-warn" title="Ya anotaste uno igual a mano">
+            <span className="mr-1 rounded-md bg-warn/20 px-1.5 py-px text-[10px] font-extrabold text-warn" title="Ya hay uno igual registrado">
               🔁 ¿REPETIDO?
             </span>
           ) : tx.pending ? (

@@ -9,6 +9,7 @@ import { DEBT_PRESETS, FIXED_PRESETS } from '../lib/catalog'
 import type { CustomCategory, MonthlyItem } from '../lib/db'
 import { sumItems, suggestedDailyLimit } from '../lib/finance'
 import { MonthlyItems } from '../components/MonthlyItems'
+import { PaydayPicker } from '../components/PaydayPicker'
 import { CURRENCY_LIST, currencySymbol, formatTyping, getMainCurrency, money, parseAmount, setMainCurrency } from '../lib/format'
 import { Avatar, BigButton, NumPad } from '../components/ui'
 import { CurrencyPicker } from '../components/currency'
@@ -39,7 +40,8 @@ export function Onboarding() {
   }
   const [accBalance, setAccBalance] = useState('')
   const [income, setIncome] = useState('')
-  const [payday, setPayday] = useState(30)
+  const [payday, setPayday] = useState<number | undefined>()
+  const [pickDay, setPickDay] = useState(false)
   const [hasDebts, setHasDebts] = useState<boolean | null>(null)
   const [debtItems, setDebtItems] = useState<MonthlyItem[]>([])
   const [fixedItems, setFixedItems] = useState<MonthlyItem[]>([])
@@ -173,17 +175,28 @@ export function Onboarding() {
             <Card emoji="💼" title="¿Cuánto ganas al mes?">
               <Amount value={income} />
               <NumPad value={income} onChange={setIncome} />
-              <p className="mt-4 text-sm font-bold text-muted">Día de cobro: {payday}</p>
-              <input
-                type="range"
-                min={1}
-                max={31}
-                value={payday}
-                onChange={(e) => setPayday(Number(e.target.value))}
-                className="mt-2 w-full accent-[#8b5cf6]"
-              />
+              <button
+                type="button"
+                onClick={() => setPickDay((o) => !o)}
+                className="mt-4 flex w-full items-center justify-between rounded-2xl bg-card2 px-4 py-3 text-sm font-bold"
+              >
+                <span className="text-muted">📅 ¿Qué día te pagan?</span>
+                <span className={payday ? 'text-ink' : 'text-accent'}>{payday ? `El ${payday} de cada mes` : 'Elegir'}</span>
+              </button>
+              {pickDay && (
+                <div className="mt-3">
+                  <PaydayPicker
+                    value={payday}
+                    onChange={(d) => {
+                      setPayday(d)
+                      setPickDay(false)
+                    }}
+                  />
+                </div>
+              )}
               <Bottom>
-                <BigButton onClick={next} disabled={!incomeN}>
+                {!!incomeN && !payday && <p className="mb-2 text-center text-xs text-muted">Elige qué día te pagan para seguir</p>}
+                <BigButton onClick={next} disabled={!incomeN || !payday}>
                   Siguiente
                 </BigButton>
               </Bottom>

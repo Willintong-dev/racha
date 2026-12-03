@@ -53,7 +53,7 @@ async function main() {
     const b = monthBalance({ profile: P, debts: [], txs: [], toMain: id, convert: conv, today: TODAY })!
     ok(b.saving === 0 && b.savingDecided, 'este mes no: ahorro 0 y decidido')
     ok(near(b.budget, 10_000), `este mes no: para gastar = 10.000 (${b.budget})`)
-    ok(savingLabel(P, { amount: b.saving, decided: b.savingDecided }) === '− Ahorro (este mes no)', 'etiqueta: "− Ahorro (este mes no)"')
+    ok(savingLabel(P, { amount: b.saving, decided: b.savingDecided }) === '− Ahorro (esta vez no)', 'etiqueta: "− Ahorro (este mes no)"')
     const limNo = makeLimitOf({ profile: P, txs: [], toMain: id })
     const limPct = makeLimitOf({ profile: P0, txs: [], toMain: id })
     // 1 dic: quedan 24 días (1–24 dic)
@@ -67,7 +67,7 @@ async function main() {
     const P = { ...P0, savings: [decision('2026-11-25', '2026-12-24', 400)] }
     const b = monthBalance({ profile: P, debts: [], txs: [], toMain: id, convert: conv, today: TODAY })!
     ok(near(b.saving, 400) && near(b.budget, 9_600), `otro monto 400: para gastar = 9.600 (${b.budget})`)
-    ok(savingLabel(P, { amount: b.saving, decided: true }) === '− Ahorro (este mes)', 'etiqueta con monto distinto: "− Ahorro (este mes)"')
+    ok(savingLabel(P, { amount: b.saving, decided: true }) === '− Ahorro (esta vez)', 'etiqueta con monto distinto: "− Ahorro (este mes)"')
     ok(savingLabel(P, { amount: 1_000, decided: true }) === '− Ahorro (10%)', 'decidir el mismo % mantiene "(10%)"')
     const rec = recommendExtra({ income: 10_000, debtsMonthly: 0, fixed: 3_000, savingsPct: 10, saving: 400 })!
     ok(near(rec.saving, 400) && near(rec.free, 6_600), 'simulador de deudas: usa el ahorro decidido')

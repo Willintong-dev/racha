@@ -87,6 +87,8 @@ export interface Transaction {
    * Queda "por revisar" y "Todo bien" no lo confirma: hay que decir si es el mismo (✕) o es otro (abrirlo y guardar).
    */
   dupOf?: string
+  /** Este movimiento (anotado a mano) ya tuvo su SMS repetido y lo descartaste: no vuelve a servir de gemelo (ingest-sms) */
+  smsMatched?: boolean
 }
 
 export type { SmsExtraction } from '../../supabase/functions/_shared/smsTemplate'
@@ -165,6 +167,11 @@ export interface Profile {
   rates?: Record<string, number>
   monthlyIncome?: number
   payday?: number
+  /**
+   * Dinero que ya tenías antes de un periodo y decidiste sumar a lo que te queda de ese periodo
+   * ("Sumarlo a lo que te queda" en Este sueldo): inicio del periodo (YYYY-MM-DD) → monto en moneda principal.
+   */
+  carryIn?: Record<string, number>
   /** Suma de `debtItems` (se mantiene por compatibilidad) */
   monthlyDebtPayments?: number
   /** Cuotas mensuales de deudas declaradas en el onboarding. En la Fase 2 se convierten en deudas completas. */

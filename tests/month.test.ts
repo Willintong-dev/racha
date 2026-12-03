@@ -74,8 +74,8 @@ b = run([
 ])!
 ok(b.salaryArrived && near(b.incomeUsed, 3_000_000), 'con sueldo usa lo que entró')
 ok(near(b.fixedSpent, 950_000) && near(b.variableSpent, 50_000) && near(b.oneOffSpent, 400_000) && near(b.debtPaid, 200_000), 'desglose de lo que salió')
-ok(near(b.totalOut, 1_600_000), `transferencias y ajustes no cuentan (${b.totalOut})`)
-ok(near(b.remaining, 1_100_000), `te quedan 3.000.000 − 300.000 − 1.600.000 = 1.100.000 (${b.remaining})`)
+ok(near(b.totalOut, 1_680_000) && near(b.adjustOut, 80_000), `transferencias no cuentan; el ajuste negativo (gasto sin anotar) sí (${b.totalOut})`)
+ok(near(b.remaining, 1_020_000), `te quedan 3.000.000 − 300.000 − 1.680.000 = 1.020.000 (${b.remaining})`)
 const arr = b.due.find((d) => d.id === 'f1')!
 ok(arr.paid && near(arr.paidAmount!, 950_000), 'el arriendo quedó pagado con lo real (950.000)')
 ok(near(b.duePending, 100_000), `solo falta internet (${b.duePending})`)
@@ -208,6 +208,30 @@ ok(b.remaining === 0 && b.status !== 'rojo', 'gastar exactamente lo que hay → 
   const r2 = monthBalance({ profile: P, debts: [], txs: withBank, toMain, convert, today: '2026-12-02' })!
   ok(near(r2.remaining, r.remaining) && near(r2.incomeUsed, r.incomeUsed) && near(r2.totalOut, r.totalOut), `ajuste y punto de control: te queda sigue en ${r.remaining} (${r2.remaining})`)
   ok(r2.todayLimit === r.todayLimit && r2.status === r.status, 'ajuste y punto de control: mismo límite de hoy y estado')
+
+  // "Sumarlo a lo que te queda": lo de antes cuenta en ESTE periodo, sin volverse sueldo
+  const r3 = monthBalance({ profile: { ...P, carryIn: { [r.period.start]: 158.92 } }, debts: [], txs: withBank, toMain, convert, today: '2026-12-02' })!
+  ok(near(r3.remaining, r.remaining + 158.92) && near(r3.carryIn, 158.92) && r3.salaryArrived, `sumar lo de antes: te queda ${r.remaining} + 158.92 = ${r3.remaining}`)
+  ok(r3.todayLimit === Math.floor((r.remaining + 158.92) / 23), `sumar lo de antes también sube el límite de hoy (${r3.todayLimit})`)
+  const r4 = monthBalance({ profile: { ...P, carryIn: { '2026-10-25': 500 } }, debts: [], txs: withBank, toMain, convert, today: '2026-12-02' })!
+  ok(near(r4.remaining, r.remaining) && r4.carryIn === 0, 'lo sumado a otro periodo no cuenta en este')
+
+  // Ajuste NEGATIVO (el banco tenía menos): dentro del periodo es plata que salió sin anotarse → se resta
+  const neg = [...real, tx('ajuste', -40.5, '2026-12-01', { id: 'adj_neg', note: 'Ajuste con tu banco' })]
+  const r5 = monthBalance({ profile: P, debts: [], txs: neg, toMain, convert, today: '2026-12-02' })!
+  ok(near(r5.remaining, r.remaining - 40.5) && near(r5.adjustOut, 40.5) && near(r5.totalOut, r.totalOut + 40.5), `ajuste negativo del periodo: te queda baja 40.50 (${r5.remaining})`)
+  ok(r5.todayLimit === Math.floor((r.remaining - 40.5) / 23), `y baja el límite de hoy (${r5.todayLimit})`)
+  ok(near(r5.variableSpent, r.variableSpent), 'no cuenta como gasto del día a día')
+  const old = [...real, tx('ajuste', -40.5, '2026-11-20', { id: 'adj_old' })]
+  const r6 = monthBalance({ profile: P, debts: [], txs: old, toMain, convert, today: '2026-12-02' })!
+  ok(near(r6.remaining, r.remaining) && r6.adjustOut === 0, 'un ajuste negativo de antes del periodo no toca este')
+  const offset = [...real, tx('ajuste', 500, '2026-11-27', { id: 'adj_p' }), tx('ajuste', -500, '2026-12-01', { id: 'adj_m' })]
+  const r7 = monthBalance({ profile: P, debts: [], txs: offset, toMain, convert, today: '2026-12-02' })!
+  ok(near(r7.remaining, r.remaining) && r7.adjustOut === 0, `+500 y luego −500 en la misma cuenta se compensan (${r7.remaining})`)
+  const partial = [...real, tx('ajuste', 100, '2026-11-27', { id: 'adj_p2' }), tx('ajuste', -300, '2026-12-01', { id: 'adj_m2' })]
+  const r8 = monthBalance({ profile: P, debts: [], txs: partial, toMain, convert, today: '2026-12-02' })!
+  ok(near(r8.adjustOut, 200) && near(r8.remaining, r.remaining - 200), `+100 y −300: salen 200 netos (${r8.adjustOut})`)
+  ok(Object.is(Math.round(-0.004 * 100) / 100, -0) && r.remaining === Math.round(r.remaining * 100) / 100, 'te queda viene redondeado a centavos')
 }
 
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')

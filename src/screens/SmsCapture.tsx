@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Check, Copy, Plus, Trash2 } from 'lucide-react'
 import { useData } from '../lib/data'
@@ -21,12 +21,14 @@ import {
 } from '../lib/smsCapture'
 import { BigButton, Page } from '../components/ui'
 import { AutomationTutorial } from '../components/AutomationTutorial'
+import { useSync } from '../lib/syncProvider'
+import { ConfirmButton } from '../components/ConfirmButton'
 
 /** Pantalla "Registro desde SMS": código personal, nombre en el banco, cuentas, prueba y atajo de iOS. */
 export function SmsCapture() {
   const navigate = useNavigate()
   const { mode } = useAuth()
-  const { profile, userId, accounts } = useData()
+  const { profile, userId, accounts, txs, pendingSms } = useData()
   const sms = profile.smsCapture ?? {}
   const active = accounts.filter((a) => !a.archived)
   const primary = active.find((a) => a.isPrimary) ?? active[0]
@@ -68,7 +70,10 @@ export function SmsCapture() {
   // --- App nativa: el código se guarda solo en el iPhone (no hay que copiar nada) ---
   const [nativeReady, setNativeReady] = useState<boolean | undefined>(isNativeIOS ? undefined : false)
   useEffect(() => {
-    if (isNativeIOS) void hasNativeSmsToken(userId).then(setNativeReady)
+    if (isNativeIOS)
+      void hasNativeSmsToken(userId)
+        .then(setNativeReady)
+        .catch(() => setNativeReady(false))
   }, [userId])
   const connect = async () => {
     if (busy) return
@@ -93,7 +98,7 @@ export function SmsCapture() {
   }
 
   const revoke = async () => {
-    if (busy || !confirm('¿Desactivar el código? El atajo dejará de registrar SMS hasta que generes uno nuevo.')) return
+    if (busy) return
     setBusy(true)
     try {
       await revokeSmsToken()
@@ -140,6 +145,21 @@ export function SmsCapture() {
 
   const enabled = sms.enabled !== false
 
+  // --- Estado de los 3 pasos ---
+  const since = payPeriod(profile.payday, todayStr()).start
+  const [lastImport, setLastImport] = useState<{ at: number; ids: string[] } | undefined>()
+  const refreshImport = () => void lastSmsImport(userId).then(setLastImport)
+  useEffect(refreshImport, [userId, txs?.length])
+  const connected = isNativeIOS ? nativeReady === true : !!(status || token)
+  // La automatización funciona si llegó al menos un SMS SOLO (no de una carga en bloque: esos comparten createdAt)
+  const smsArrived = useMemo(() => {
+    const sms = [...(txs ?? []), ...(pendingSms ?? [])].filter((t) => t.source === 'sms')
+    const perAt = new Map<number, number>()
+    for (const t of sms) perAt.set(t.createdAt, (perAt.get(t.createdAt) ?? 0) + 1)
+    return sms.some((t) => perAt.get(t.createdAt) === 1)
+  }, [txs, pendingSms])
+  const monthLoaded = !!lastImport
+
   if (mode !== 'supabase') {
     return (
       <Page>
@@ -172,15 +192,35 @@ export function SmsCapture() {
         />
       </label>
 
+      <Checklist
+        paused={!enabled}
+        items={[
+          { done: connected, title: isNativeIOS ? 'iPhone conectado' : 'Código creado', todo: isNativeIOS ? 'Toca «Conectar este iPhone»' : 'Genera tu código' },
+          {
+            done: smsArrived,
+            title: 'Automatización',
+            ok: 'Ya llegan los SMS del banco',
+            todo: connected ? 'Aún no llega ningún SMS: crea la automatización (paso 2)' : 'Después de conectar',
+          },
+          ...(isNativeIOS
+            ? [{ done: monthLoaded, optional: true, title: 'Carga del sueldo (opcional)', ok: 'Ya cargaste los SMS de antes', todo: 'Solo si te faltan SMS de antes de conectar (paso 3)' }]
+            : []),
+        ]}
+      />
+
       {isNativeIOS ? (
-        <Section n={1} title="Conectar este iPhone" sub="Racha guarda tu código personal en este iPhone. No tienes que copiar ni pegar nada.">
+        <Section n={1} done={connected} title="Conectar este iPhone" sub="Racha guarda tu código personal en este iPhone. No tienes que copiar ni pegar nada.">
           {nativeReady === undefined ? (
             <p className="text-sm text-muted">Revisando…</p>
           ) : nativeReady ? (
             <p className="text-sm">
               ✅ Este iPhone está conectado
               <span className="block text-xs text-muted">
-                {status?.lastUsedAt ? `Último SMS recibido: ${new Date(status.lastUsedAt).toLocaleString()}` : 'Todavía no ha llegado ningún SMS.'}
+                {status?.lastUsedAt
+                  ? `Último SMS recibido: ${new Date(status.lastUsedAt).toLocaleString('es')}`
+                  : statusError || status === undefined
+                    ? 'No pudimos revisar el último SMS (¿sin conexión?)'
+                    : 'Todavía no ha llegado ningún SMS.'}
               </span>
             </p>
           ) : (
@@ -189,13 +229,13 @@ export function SmsCapture() {
             </BigButton>
           )}
           {nativeReady && (
-            <button type="button" onClick={revoke} disabled={busy} className="mt-2 py-2 text-sm font-bold text-bad disabled:opacity-40">
+            <ConfirmButton onConfirm={revoke} disabled={busy} className="mt-2 w-full rounded-2xl text-sm" ask="¿Desconectar? Los SMS dejarán de registrarse. Toca otra vez">
               Desconectar
-            </button>
+            </ConfirmButton>
           )}
         </Section>
       ) : (
-      <Section n={1} title="Tu código personal" sub="Es la llave del atajo: con él, el servidor sabe que el SMS es tuyo. No lo compartas.">
+      <Section n={1} done={connected} title="Tu código personal" sub="Es la llave del atajo: con él, el servidor sabe que el SMS es tuyo. No lo compartas.">
         {token ? (
           <div className="rounded-2xl border border-accent/40 bg-accent/10 p-3">
             <p className="text-xs font-bold text-accent">Cópialo ahora: por seguridad no se vuelve a mostrar.</p>
@@ -205,9 +245,9 @@ export function SmsCapture() {
           <p className="text-sm text-muted">Revisando…</p>
         ) : status ? (
           <p className="text-sm">
-            ✅ Código activo desde {new Date(status.createdAt).toLocaleDateString()}
+            ✅ Código activo desde {new Date(status.createdAt).toLocaleDateString('es')}
             <span className="block text-xs text-muted">
-              {status.lastUsedAt ? `Último SMS recibido: ${new Date(status.lastUsedAt).toLocaleString()}` : 'Todavía no ha llegado ningún SMS.'}
+              {status.lastUsedAt ? `Último SMS recibido: ${new Date(status.lastUsedAt).toLocaleString('es')}` : 'Todavía no ha llegado ningún SMS.'}
             </span>
           </p>
         ) : (
@@ -218,17 +258,48 @@ export function SmsCapture() {
             {status || token ? 'Generar un código nuevo' : 'Generar mi código'}
           </BigButton>
           {(status || token) && (
-            <button type="button" onClick={revoke} disabled={busy} className="py-2 text-sm font-bold text-bad disabled:opacity-40">
+            <ConfirmButton onConfirm={revoke} disabled={busy} ask="¿Desactivar? El atajo dejará de registrar SMS. Toca otra vez">
               Desactivar el código
-            </button>
+            </ConfirmButton>
           )}
         </div>
         {(status || token) && !token && <p className="mt-1 text-xs text-muted">Si generas uno nuevo, tendrás que pegarlo otra vez en el atajo.</p>}
       </Section>
       )}
 
+      {isNativeIOS ? (
+        <Section n={2} done={smsArrived} title="La automatización" sub="iOS no deja que ninguna app la cree sola. Son 5 toques y se hace una sola vez.">
+          <NativeAutomationGuide currency={primary?.currency ?? profile.currency} />
+        </Section>
+      ) : null}
+
+      {isNativeIOS && nativeReady ? (
+        <Section n={3} done={monthLoaded} title="Cargar lo que llevas de este sueldo" sub="Racha busca los SMS del banco desde tu último día de pago y registra los que falten.">
+          <LoadMonth since={since} currency={primary?.currency ?? profile.currency} />
+          <UndoImport last={lastImport} onUndone={refreshImport} />
+        </Section>
+      ) : null}
+
+      {isNativeIOS ? null : (
+      <Section n={2} done={smsArrived} title="Instala el atajo en tu iPhone" sub="Solo se hace una vez.">
+        {SHORTCUT_URL ? (
+          <>
+            <a href={SHORTCUT_URL} target="_blank" rel="noreferrer" className="grad block rounded-2xl py-4 text-center font-extrabold text-white">
+              Instalar atajo «Racha SMS»
+            </a>
+            <p className="mt-2 text-xs text-muted">Cuando te pregunte por el código, pega el del paso 1.</p>
+          </>
+        ) : (
+          <ShortcutGuide />
+        )}
+        <AutomationGuide currency={primary?.currency ?? profile.currency} />
+      </Section>
+      )}
+
+      <details className="mt-8 rounded-3xl bg-card p-4" data-testid="sms-advanced">
+        <summary className="font-extrabold">⚙️ Opciones avanzadas</summary>
+        <p className="mt-1 text-xs text-muted">Tu nombre en el banco, a qué cuenta va cada tarjeta y una prueba con un SMS. Casi nunca hace falta.</p>
       <Section
-        n={2}
         title="Tu nombre como titular"
         sub="Tu nombre completo tal como lo escribe el banco en las transferencias (no el del banco ni el de quien te escribe). Así, cuando mueves plata entre tus propias cuentas, ese SMS se ignora."
       >
@@ -236,7 +307,8 @@ export function SmsCapture() {
           <input
             value={owner}
             onChange={(e) => setOwner(e.target.value)}
-            placeholder={profile.name.toUpperCase()}
+            placeholder={`Ej.: ${profile.name.toUpperCase()}`}
+            aria-label="Tu nombre como titular"
             autoCapitalize="characters"
             className="min-w-0 flex-1 rounded-2xl border border-line bg-card2 px-4 py-3 font-bold outline-none focus:border-accent"
           />
@@ -253,7 +325,6 @@ export function SmsCapture() {
       </Section>
 
       <Section
-        n={3}
         title="Tarjetas y cuentas"
         sub="El SMS dice de qué tarjeta o cuenta salió la plata (p. ej. 2693, SAV1, 3001). Dinos a qué cuenta de Racha va cada una. Las que no estén aquí van a tu cuenta principal."
       >
@@ -288,7 +359,7 @@ export function SmsCapture() {
         </div>
       </Section>
 
-      <Section n={4} title="Prueba con un SMS" sub="Pega un SMS de tu banco para ver cómo lo entiende Racha. No se guarda nada.">
+      <Section title="Prueba con un SMS" sub="Pega un SMS de tu banco para ver cómo lo entiende Racha. No se guarda nada.">
         <textarea
           value={sample}
           onChange={(e) => setSample(e.target.value)}
@@ -317,34 +388,7 @@ export function SmsCapture() {
         )}
       </Section>
 
-      {isNativeIOS ? (
-        <Section n={5} title="Último paso: la automatización" sub="iOS no deja que ninguna app la cree sola. Son 5 toques y se hace una sola vez.">
-          <NativeAutomationGuide currency={primary?.currency ?? profile.currency} />
-        </Section>
-      ) : null}
-
-      {isNativeIOS && nativeReady ? (
-        <Section n={6} title="Cargar lo que llevas del mes" sub="Racha busca los SMS del banco desde tu último día de pago y registra los que falten.">
-          <LoadMonth since={payPeriod(profile.payday, todayStr()).start} />
-          <UndoImport userId={userId} />
-        </Section>
-      ) : null}
-
-      {isNativeIOS ? null : (
-      <Section n={5} title="Instala el atajo en tu iPhone" sub="Solo se hace una vez.">
-        {SHORTCUT_URL ? (
-          <>
-            <a href={SHORTCUT_URL} target="_blank" rel="noreferrer" className="grad block rounded-2xl py-4 text-center font-extrabold text-white">
-              Instalar atajo «Racha SMS»
-            </a>
-            <p className="mt-2 text-xs text-muted">Cuando te pregunte por el código, pega el del paso 1.</p>
-          </>
-        ) : (
-          <ShortcutGuide />
-        )}
-        <AutomationGuide />
-      </Section>
-      )}
+      </details>
     </Page>
   )
 }
@@ -357,16 +401,44 @@ function Back({ onClick }: { onClick: () => void }) {
   )
 }
 
-function Section({ n, title, sub, children }: { n: number; title: string; sub?: string; children: ReactNode }) {
+function Section({ n, done, title, sub, children }: { n?: number; done?: boolean; title: string; sub?: string; children: ReactNode }) {
   return (
     <section className="mt-6">
       <h2 className="flex items-center gap-2 text-lg font-extrabold">
-        <span className="grid h-7 w-7 place-items-center rounded-full bg-accent/20 text-sm text-accent">{n}</span>
+        {n !== undefined && (
+          <span className={`grid h-7 w-7 place-items-center rounded-full text-sm ${done ? 'bg-good text-white' : 'bg-accent/20 text-accent'}`}>
+            {done ? <Check size={16} strokeWidth={3} /> : n}
+          </span>
+        )}
         {title}
       </h2>
       {sub && <p className="mt-1 mb-3 text-sm text-muted">{sub}</p>}
       {children}
     </section>
+  )
+}
+
+
+/** Estado de los pasos, arriba: qué ya está y qué falta */
+function Checklist({ items, paused }: { items: { done: boolean; title: string; ok?: string; todo: string; optional?: boolean }[]; paused?: boolean }) {
+  const all = items.every((i) => i.done || i.optional)
+  return (
+    <div className="mt-3 rounded-3xl bg-card p-4" data-testid="sms-checklist">
+      <p className="mb-2 text-sm font-extrabold">{paused ? '⏸️ En pausa: enciéndelo arriba' : all ? '🎉 Todo listo' : 'Cómo vas'}</p>
+      <ol className="flex flex-col gap-2">
+        {items.map((i, k) => (
+          <li key={i.title} className="flex items-start gap-3 text-sm">
+            <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-extrabold ${i.done ? 'bg-good text-white' : 'bg-card2 text-muted'}`}>
+              {i.done ? <Check size={14} strokeWidth={3} /> : k + 1}
+            </span>
+            <span>
+              <span className="block font-bold">{i.title}</span>
+              <span className="block text-xs text-muted">{i.done ? (i.ok ?? 'Listo') : i.todo}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
   )
 }
 
@@ -483,11 +555,49 @@ export function runLoadShortcut() {
 }
 
 /** "Cargar SMS del mes": botón + cómo crear el atajo (una sola vez) */
-function LoadMonth({ since }: { since: string }) {
+function LoadMonth({ since, currency }: { since: string; currency: string }) {
   const label = parseDate(since).toLocaleDateString('es', { day: 'numeric', month: 'long' })
+  const sync = useSync()
+  const [busy, setBusy] = useState(false)
+  const [hint, setHint] = useState(false)
+  const hintTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(hintTimer.current), [])
+  useEffect(() => {
+    if (!hint) return
+    // Si Atajos se abrió, la app pasa a segundo plano: al volver, el aviso ya no hace falta
+    const back = () => document.visibilityState === 'hidden' && setHint(false)
+    document.addEventListener('visibilitychange', back)
+    return () => document.removeEventListener('visibilitychange', back)
+  }, [hint])
+  const load = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      // Lo que cambiaste aquí (p. ej. "Deshacer la última carga") tiene que estar en el servidor antes de cargar:
+      // si no, el servidor ve los movimientos como "ya estaban" y luego el deshacer los borra.
+      if (sync && !(await sync.flush())) {
+        celebrate.emit({ kind: 'warn', text: 'Sin conexión: hay cambios que aún no se suben. Conéctate e inténtalo otra vez.' })
+        return
+      }
+      setHint(false)
+      runLoadShortcut()
+      // Si en unos segundos seguimos aquí, Atajos no se abrió (el atajo no existe o tiene otro nombre)
+      window.clearTimeout(hintTimer.current)
+      hintTimer.current = window.setTimeout(() => document.visibilityState === 'visible' && setHint(true), 4000)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <>
-      <BigButton onClick={runLoadShortcut}>📥 Cargar SMS desde el {label}</BigButton>
+      <BigButton onClick={load} disabled={busy}>
+        {busy ? 'Subiendo tus cambios…' : `📥 Cargar SMS desde el ${label}`}
+      </BigButton>
+      {hint && (
+        <p className="mt-2 rounded-2xl bg-warn/15 p-3 text-xs text-warn">
+          ¿No se abrió Atajos? Crea primero el atajo <b>{LOAD_SHORTCUT}</b> (abajo, «Primera vez»). El nombre tiene que ser exactamente ese.
+        </p>
+      )}
       <p className="mt-2 text-xs text-muted">
         Los que ya están en Racha se saltan. Si ya anotaste uno igual a mano, queda «por revisar» para que no se sume dos veces.
       </p>
@@ -499,7 +609,7 @@ function LoadMonth({ since }: { since: string }) {
           </li>
           <li>
             Agrega la acción <b>Buscar mensajes</b> (Find Messages). Filtros: <b>Fecha</b> está en los últimos <b>50 días</b> y <b>Cuerpo</b> (Body)
-            contiene <b>{'QAR'}</b> (la moneda de tus SMS). No agregues «Leído»: si no, se salta los que no has abierto.
+            contiene <b>{currency}</b> (la moneda de tus SMS). No agregues «Leído»: si no, se salta los que no has abierto.
           </li>
           <li>
             Agrega la acción <b>Cargar SMS del mes en Racha</b>. En <b>Mensajes</b> pon <b>Mensajes</b> y tócalo → <b>Cuerpo</b> (Body). En{' '}
@@ -513,34 +623,45 @@ function LoadMonth({ since }: { since: string }) {
 }
 
 /** "Deshacer la última carga": borra de una los movimientos de la última carga en bloque */
-function UndoImport({ userId }: { userId: string }) {
-  const [last, setLast] = useState<{ at: number; ids: string[] } | undefined>()
+function UndoImport({ last, onUndone }: { last: { at: number; ids: string[] } | undefined; onUndone: () => void }) {
+  const sync = useSync()
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    void lastSmsImport(userId).then(setLast)
-  }, [userId])
   if (!last) return null
   const when = new Date(last.at).toLocaleString('es', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
   const undo = async () => {
-    if (busy || !confirm(`¿Borrar los ${last.ids.length} movimientos de la carga del ${when}? Tus gastos anotados a mano y los SMS que llegaron solos no se tocan.`)) return
+    if (busy) return
     setBusy(true)
     try {
       await undoSmsImport(last.ids)
-      celebrate.emit({ kind: 'info', text: `Carga deshecha: se borraron ${last.ids.length} movimientos` })
-      setLast(await lastSmsImport(userId))
+      // Que el servidor lo sepa YA: así "Cargar SMS" justo después los puede volver a cargar
+      const synced = !sync || (await sync.flush())
+      celebrate.emit(
+        synced
+          ? { kind: 'info', text: `Carga deshecha: se quitaron ${last.ids.length} movimientos` }
+          : { kind: 'warn', text: 'Se deshizo en este iPhone, pero falta subirlo: conéctate antes de volver a cargar' },
+      )
+      onUndone()
     } finally {
       setBusy(false)
     }
   }
   return (
-    <button type="button" onClick={undo} disabled={busy} className="mt-3 w-full py-2 text-sm font-bold text-bad disabled:opacity-40">
-      ↩️ Deshacer la última carga ({last.ids.length} movimientos · {when})
-    </button>
+    <>
+      <ConfirmButton
+        onConfirm={undo}
+        disabled={busy}
+        className="mt-3 w-full rounded-2xl text-sm"
+        ask={`¿Quitar los ${last.ids.length} movimientos de esa carga? Toca otra vez`}
+      >
+        ↩️ Deshacer la última carga ({last.ids.length} movimientos · {when})
+      </ConfirmButton>
+      <p className="mt-1 text-center text-xs text-muted">Lo anotado a mano y los SMS que llegaron solos no se tocan.</p>
+    </>
   )
 }
 
 /** La automatización no se puede instalar por enlace: iOS obliga a crearla a mano */
-function AutomationGuide() {
+function AutomationGuide({ currency }: { currency: string }) {
   return (
     <div className="mt-3 rounded-2xl bg-card2 p-4">
       <p className="mb-3 font-bold">Que se ejecute solo con cada SMS del banco</p>
@@ -550,7 +671,7 @@ function AutomationGuide() {
         </li>
         <li>
           En <b>Remitente</b> elige el contacto o número de tu banco (el que te manda los SMS). Opcional: en <b>El mensaje contiene</b> pon{' '}
-          <code>QAR</code>.
+          <code>{currency}</code>.
         </li>
         <li>
           Marca <b>Ejecutar inmediatamente</b> (y desactiva «Notificar al ejecutar» si no quieres el aviso extra). Toca <b>Siguiente</b>.
@@ -559,7 +680,7 @@ function AutomationGuide() {
           Elige el atajo <b>Racha SMS</b>. Si te deja escoger la entrada, usa <b>Mensaje</b> (el contenido del SMS).
         </li>
       </Steps>
-      <p className="mt-3 text-xs text-muted">Necesita iOS 17 o más nuevo. Para probarlo sin esperar una compra, usa el paso 4 de arriba.</p>
+      <p className="mt-3 text-xs text-muted">Necesita iOS 17 o más nuevo. Para probarlo sin esperar una compra, usa «Prueba con un SMS» en Opciones avanzadas.</p>
     </div>
   )
 }

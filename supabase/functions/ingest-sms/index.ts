@@ -66,6 +66,18 @@ const store: IngestStore = {
     if (error) throw new Error(error.message)
     return (rows?.length ?? 0) > 0
   },
+  async replaceDoc(userId, kind, id, data) {
+    const { data: rows, error } = await db
+      .from('user_docs')
+      .update({ data })
+      .eq('user_id', userId)
+      .eq('kind', kind)
+      .eq('id', id)
+      .eq('deleted', false)
+      .select('id')
+    if (error) throw new Error(error.message)
+    return (rows?.length ?? 0) > 0
+  },
 }
 
 const json = (status: number, body: unknown) =>

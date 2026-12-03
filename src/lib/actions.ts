@@ -11,18 +11,22 @@ import {
 } from './db'
 import { legacyAnchor, paidInMonth, withBalance } from './debts'
 import { freezesOf, itemsForLevel, type Achievement } from './game'
-import {
-  computeStreak,
-  FREEZE_EVERY,
-  FREEZE_MAX,
-  MILESTONES,
-  REPAIR_XP_PER_DAY,
-  seedCheckIns,
-  streakOf,
-  xpMultiplier,
-} from './streak'
+import { computeStreak, FREEZE_EVERY, FREEZE_MAX, MILESTONES, REPAIR_XP_PER_DAY, seedCheckIns, streakOf, xpMultiplier } from './streak'
 import { celebrate } from './celebrate'
-import { categoryBudgets, fixedCategories, isBudgetItem, isMovement, levelFromXp, makeLimitOf, makeToMain, payPeriod, rateOf, savingsDecisionId, spentOn, sumItems } from './finance'
+import {
+  categoryBudgets,
+  fixedCategories,
+  isBudgetItem,
+  isMovement,
+  levelFromXp,
+  makeLimitOf,
+  makeToMain,
+  payPeriod,
+  rateOf,
+  savingsDecisionId,
+  spentOn,
+  sumItems,
+} from './finance'
 import { money, todayStr, uid } from './format'
 import { ACCOUNT_TYPES } from './catalog'
 import { addTemplate, buildTemplate } from '../../supabase/functions/_shared/smsTemplate'
@@ -30,7 +34,16 @@ import { bankCheck, reconcileId, type BankCheck } from './reconcile'
 
 /** Máximo de movimientos al día que dan XP (evita registrar basura para subir de nivel). */
 const XP_TX_CAP_PER_DAY = 10
-export const XP = { tx: 5, dayClosed: 10, onboarding: 50, newAccount: 10, newDebt: 10, cuota: 50, extra: 100, payoff: 500 }
+export const XP = {
+  tx: 5,
+  dayClosed: 10,
+  onboarding: 50,
+  newAccount: 10,
+  newDebt: 10,
+  cuota: 50,
+  extra: 100,
+  payoff: 500,
+}
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
@@ -40,10 +53,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100
  * `fn` recibe el perfil leído dentro de la transacción y devuelve solo los campos que cambian
  * (o undefined para no escribir nada). Las celebraciones van DESPUÉS, cuando ya se guardó.
  */
-async function editProfile<R>(
-  userId: string,
-  fn: (p: Profile) => { patch: Partial<Profile>; result: R } | undefined,
-): Promise<R | undefined> {
+async function editProfile<R>(userId: string, fn: (p: Profile) => { patch: Partial<Profile>; result: R } | undefined): Promise<R | undefined> {
   return db.transaction('rw', db.profiles, async () => {
     const p = await db.profiles.get(userId)
     if (!p) return undefined
@@ -68,7 +78,11 @@ export async function addXp(userId: string, amount: number, label?: string) {
     return { patch: { xp }, result: { before, after, gained, mult } }
   })
   if (!r) return
-  celebrate.emit({ kind: 'xp', amount: r.gained, label: r.mult > 1 ? `${label ? label + ' · ' : ''}×${r.mult} 🔥` : label })
+  celebrate.emit({
+    kind: 'xp',
+    amount: r.gained,
+    label: r.mult > 1 ? `${label ? label + ' · ' : ''}×${r.mult} 🔥` : label,
+  })
   if (r.after > r.before) {
     const items: string[] = []
     for (let l = r.before + 1; l <= r.after; l++) items.push(...itemsForLevel(l).map((i) => i.emoji ?? '🎨'))
@@ -106,7 +120,9 @@ export async function checkIn(userId: string, opts: { noSpend?: boolean } = {}) 
     const p = await db.profiles.get(userId)
     if (!p) return undefined
     if (opts.noSpend && !p.noSpendDays?.includes(today)) {
-      await db.profiles.update(userId, { noSpendDays: [...(p.noSpendDays ?? []), today].sort() })
+      await db.profiles.update(userId, {
+        noSpendDays: [...(p.noSpendDays ?? []), today].sort(),
+      })
     }
     const base = p.checkIns ?? (await seedFor(userId, false))
     if (base.includes(today)) return undefined
@@ -120,7 +136,12 @@ export async function checkIn(userId: string, opts: { noSpend?: boolean } = {}) 
   })
   if (!r) return
   globalThis.navigator?.vibrate?.([15, 60, 30])
-  celebrate.emit({ kind: 'streak', days: r.days, milestone: MILESTONES.includes(r.days), gotFreeze: r.gotFreeze })
+  celebrate.emit({
+    kind: 'streak',
+    days: r.days,
+    milestone: MILESTONES.includes(r.days),
+    gotFreeze: r.gotFreeze,
+  })
   await addXp(userId, XP.dayClosed, 'Día cerrado')
 }
 
@@ -130,7 +151,12 @@ export async function checkIn(userId: string, opts: { noSpend?: boolean } = {}) 
  */
 export async function markNoSpend(userId: string, day: string) {
   await editProfile(userId, (p) =>
-    p.noSpendDays?.includes(day) ? undefined : { patch: { noSpendDays: [...(p.noSpendDays ?? []), day].sort() }, result: true },
+    p.noSpendDays?.includes(day)
+      ? undefined
+      : {
+          patch: { noSpendDays: [...(p.noSpendDays ?? []), day].sort() },
+          result: true,
+        },
   )
 }
 
@@ -145,13 +171,20 @@ export async function repairStreak(userId: string) {
     const cost = REPAIR_XP_PER_DAY * lost.gap.length
     if (levelFromXp(p.xp).into < cost) return { patch: {}, result: 'poor' as const }
     return {
-      patch: { xp: p.xp - cost, frozenDays: [...new Set([...(p.frozenDays ?? []), ...lost.gap])].sort(), streakLossSeen: lost.lastDay },
+      patch: {
+        xp: p.xp - cost,
+        frozenDays: [...new Set([...(p.frozenDays ?? []), ...lost.gap])].sort(),
+        streakLossSeen: lost.lastDay,
+      },
       result: { cost, days: lost.days + lost.gap.length },
     }
   })
   if (r && r !== 'poor') {
     globalThis.navigator?.vibrate?.([10, 40, 20, 40, 30])
-    celebrate.emit({ kind: 'info', text: `🩹 Racha reparada (−${r.cost} XP). Cierra el día de hoy para seguir sumando` })
+    celebrate.emit({
+      kind: 'info',
+      text: `🩹 Racha reparada (−${r.cost} XP). Cierra el día de hoy para seguir sumando`,
+    })
   }
   return r
 }
@@ -171,8 +204,11 @@ export async function markReviewed(userId: string, ids: string[]) {
       if (t.pending) {
         // Sin monto (SMS en otra moneda sin tasa): hay que abrirlo y escribir cuánto fue; "Todo bien" no lo confirma
         if (!(t.amount > 0)) continue
-        // Posible repetido de uno anotado a mano: el usuario decide uno por uno
+        // Posible repetido de uno ya registrado: el usuario decide uno por uno
         if (t.dupOf) continue
+        // Leído por la IA o el lector genérico (banco nuevo): puede ser publicidad con un monto ("QAR 450,000 up for
+        // grabs"). Se confirma uno por uno, abriéndolo; "Todo bien" no lo confirma en bloque.
+        if (t.smsText || t.smsExtraction) continue
         // "Por revisar" confirmado tal cual: ahora sí cuenta
         await db.transactions.put(confirmedCopy(t))
         confirmed.push(t)
@@ -220,7 +256,12 @@ export async function undoSmsImport(ids: string[]) {
 
 /** "No es un movimiento": borra el "por revisar" (el SMS repetido no lo revive, ver ingest-sms). */
 export async function discardPendingSms(id: string) {
-  await db.transactions.delete(id)
+  await db.transaction('rw', db.transactions, async () => {
+    const t = await db.transactions.get(id)
+    // Era el SMS repetido de uno ya registrado: ese ya tuvo su SMS, la próxima compra igual no es repetida
+    if (t?.dupOf) await db.transactions.update(t.dupOf, { smsMatched: true })
+    await db.transactions.delete(id)
+  })
 }
 
 /**
@@ -231,7 +272,10 @@ export async function discardPendingSms(id: string) {
 async function learnFromConfirmed(userId: string, before: Transaction, after: Transaction) {
   const ex = before.smsExtraction
   if (!before.smsText || !ex) return
-  const tpl = buildTemplate(before.smsText, { ...ex, type: after.type === 'ingreso' ? 'ingreso' : 'gasto' })
+  const tpl = buildTemplate(before.smsText, {
+    ...ex,
+    type: after.type === 'ingreso' ? 'ingreso' : 'gasto',
+  })
   await editProfile(userId, (p) => {
     const sms = p.smsCapture ?? {}
     const next: NonNullable<Profile['smsCapture']> = { ...sms }
@@ -239,7 +283,11 @@ async function learnFromConfirmed(userId: string, before: Transaction, after: Tr
     if (ex.refText && !sms.accounts?.[ex.refText]) next.accounts = { ...sms.accounts, [ex.refText]: after.accountId }
     return tpl || next.accounts !== sms.accounts ? { patch: { smsCapture: next }, result: true } : undefined
   })
-  if (tpl) celebrate.emit({ kind: 'info', text: '🧠 Racha aprendió el formato de tu banco: los próximos SMS entran solos' })
+  if (tpl)
+    celebrate.emit({
+      kind: 'info',
+      text: '🧠 Racha aprendió el formato de tu banco: los próximos SMS entran solos',
+    })
 }
 
 /** Desbloquea logros (una sola celebración aunque sean varios) y suma su XP. */
@@ -253,8 +301,15 @@ export async function unlockAchievements(userId: string, list: Achievement[]) {
     return { patch: { achievements }, result: fresh }
   })
   if (!fresh) return
-  celebrate.emit({ kind: 'achievement', items: fresh.map((a) => ({ emoji: a.emoji, name: a.name })) })
-  await addXp(userId, fresh.reduce((s, a) => s + a.xp, 0), fresh.length === 1 ? `Logro: ${fresh[0].name}` : `${fresh.length} logros`)
+  celebrate.emit({
+    kind: 'achievement',
+    items: fresh.map((a) => ({ emoji: a.emoji, name: a.name })),
+  })
+  await addXp(
+    userId,
+    fresh.reduce((s, a) => s + a.xp, 0),
+    fresh.length === 1 ? `Logro: ${fresh[0].name}` : `${fresh.length} logros`,
+  )
 }
 
 /** Gasta congeladores para salvar días sin cumplir y mantener la racha. */
@@ -266,7 +321,10 @@ export async function applyFreezes(userId: string, days: string[], streakAfter: 
     const fresh = [...new Set(days)].filter((d) => !done.has(d))
     if (fresh.length === 0 || freezesOf(p) < fresh.length) return undefined
     return {
-      patch: { freezes: freezesOf(p) - fresh.length, frozenDays: [...(p.frozenDays ?? []), ...fresh] },
+      patch: {
+        freezes: freezesOf(p) - fresh.length,
+        frozenDays: [...(p.frozenDays ?? []), ...fresh],
+      },
       result: fresh.length,
     }
   })
@@ -298,7 +356,11 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
   })
   // Liquidar una deuda se celebra primero, antes de cualquier XP que pueda disparar "Subiste de nivel"
   if (debtBefore && debtBefore.balance > 0 && debtBefore.balance - tx.amount <= 0.005) {
-    celebrate.emit({ kind: 'payoff', name: debtBefore.name, emoji: debtBefore.emoji })
+    celebrate.emit({
+      kind: 'payoff',
+      name: debtBefore.name,
+      emoji: debtBefore.emoji,
+    })
   }
 
   // Usaste la app hoy: el día queda cerrado (antes del XP, así ya rinde con el multiplicador)
@@ -369,9 +431,15 @@ async function warnBudget(tx: Transaction) {
   if (!b) return
   const before = (b.spent - toMain(tx.amount, tx.accountId)) / b.item.amount
   if (b.pct > 1 && before <= 1) {
-    celebrate.emit({ kind: 'warn', text: `${b.item.emoji} Te pasaste del presupuesto de ${b.item.name}: ${money(b.spent)} de ${money(b.item.amount)}` })
+    celebrate.emit({
+      kind: 'warn',
+      text: `${b.item.emoji} Te pasaste del presupuesto de ${b.item.name}: ${money(b.spent)} de ${money(b.item.amount)}`,
+    })
   } else if (b.pct >= 0.8 && before < 0.8) {
-    celebrate.emit({ kind: 'warn', text: `${b.item.emoji} Ya usaste el ${Math.round(b.pct * 100)} % de ${b.item.name}: te quedan ${money(b.left)}` })
+    celebrate.emit({
+      kind: 'warn',
+      text: `${b.item.emoji} Ya usaste el ${Math.round(b.pct * 100)} % de ${b.item.name}: te quedan ${money(b.left)}`,
+    })
   }
 }
 
@@ -381,7 +449,10 @@ async function warnBudget(tx: Transaction) {
  */
 export async function setTxCategory(tx: Transaction, categoryId: string) {
   if (tx.categoryId === categoryId) return
-  await db.transactions.update(tx.id, { categoryId, ...(tx.source === 'sms' ? { reviewed: true } : {}) })
+  await db.transactions.update(tx.id, {
+    categoryId,
+    ...(tx.source === 'sms' ? { reviewed: true } : {}),
+  })
   if (tx.source === 'sms' && tx.type === 'gasto' && tx.note) await learnMerchantCategory(tx.userId, tx.note, categoryId)
   await warnBudget({ ...tx, categoryId })
 }
@@ -393,13 +464,24 @@ export async function learnMerchantCategory(userId: string, merchant: string, ca
   await editProfile(userId, (p) => {
     const sms = p.smsCapture ?? {}
     if (sms.merchantCategories?.[key] === categoryId) return undefined
-    return { patch: { smsCapture: { ...sms, merchantCategories: { ...sms.merchantCategories, [key]: categoryId } } }, result: true }
+    return {
+      patch: {
+        smsCapture: {
+          ...sms,
+          merchantCategories: { ...sms.merchantCategories, [key]: categoryId },
+        },
+      },
+      result: true,
+    }
   })
 }
 
 /** Cambia la configuración del registro desde SMS (viaja con el perfil a la nube, donde la lee ingest-sms). */
 export async function saveSmsSettings(userId: string, patch: Partial<NonNullable<Profile['smsCapture']>>) {
-  await editProfile(userId, (p) => ({ patch: { smsCapture: { ...p.smsCapture, ...patch } }, result: true }))
+  await editProfile(userId, (p) => ({
+    patch: { smsCapture: { ...p.smsCapture, ...patch } },
+    result: true,
+  }))
 }
 
 /** Una transferencia entre monedas distintas nos dice la tasa real que usó el usuario. */
@@ -422,7 +504,10 @@ async function learnRate(userId: string, fromId: string, toId: string, amount: n
     return { patch: { rates }, result: { code, rate: rates[code] } }
   })
   if (!learned) return
-  celebrate.emit({ kind: 'info', text: `Tasa actualizada: 1 ${learned.code} = ${money(learned.rate)}` })
+  celebrate.emit({
+    kind: 'info',
+    text: `Tasa actualizada: 1 ${learned.code} = ${money(learned.rate)}`,
+  })
 }
 
 /** Crea o edita una categoría propia (vive en el perfil, así se sincroniza sin tablas nuevas). */
@@ -437,7 +522,9 @@ export async function saveCustomCategory(userId: string, cat: CustomCategory) {
 /** Borra una categoría propia. Sus movimientos no se tocan: se ven como "Otros". */
 export async function deleteCustomCategory(userId: string, id: string) {
   await editProfile(userId, (p) => ({
-    patch: { customCategories: (p.customCategories ?? []).filter((c) => c.id !== id) },
+    patch: {
+      customCategories: (p.customCategories ?? []).filter((c) => c.id !== id),
+    },
     result: true,
   }))
 }
@@ -446,7 +533,10 @@ export async function deleteCustomCategory(userId: string, id: string) {
 export async function removeDebtItem(userId: string, itemId: string) {
   await editProfile(userId, (p) => {
     const debtItems = (p.debtItems ?? []).filter((i) => i.id !== itemId)
-    return { patch: { debtItems, monthlyDebtPayments: sumItems(debtItems) }, result: true }
+    return {
+      patch: { debtItems, monthlyDebtPayments: sumItems(debtItems) },
+      result: true,
+    }
   })
 }
 
@@ -483,7 +573,12 @@ export async function changeMainCurrency(userId: string, next: string) {
     if (p.debtItems) patch.debtItems = convItems(p.debtItems)
     if (p.fixedExpenses) patch.fixedExpenses = convItems(p.fixedExpenses)
     if (p.debtPlan) patch.debtPlan = { ...p.debtPlan, extra: round2(p.debtPlan.extra / r) }
-    if (p.savings) patch.savings = p.savings.map((e) => ({ ...e, amount: round2(e.amount / r) }))
+    if (p.savings)
+      patch.savings = p.savings.map((e) => ({
+        ...e,
+        amount: round2(e.amount / r),
+      }))
+    if (p.carryIn) patch.carryIn = Object.fromEntries(Object.entries(p.carryIn).map(([k, v]) => [k, round2(v / r)]))
     return { patch, result: true }
   })
 }
@@ -495,7 +590,14 @@ export async function changeMainCurrency(userId: string, next: string) {
 export async function decideSaving(userId: string, period: { start: string; end: string }, amount: number) {
   await editProfile(userId, (p) => {
     const id = savingsDecisionId(period.start)
-    const entry: SavingsEntry = { id, kind: 'periodo', date: period.start, end: period.end, amount: Math.max(0, round2(amount)), createdAt: Date.now() }
+    const entry: SavingsEntry = {
+      id,
+      kind: 'periodo',
+      date: period.start,
+      end: period.end,
+      amount: Math.max(0, round2(amount)),
+      createdAt: Date.now(),
+    }
     const prev = p.savings ?? []
     const savings = prev.some((e) => e.id === id) ? prev.map((e) => (e.id === id ? entry : e)) : [...prev, entry]
     return { patch: { savings }, result: true }
@@ -506,7 +608,13 @@ export async function decideSaving(userId: string, period: { start: string; end:
 export async function withdrawSaving(userId: string, amount: number, note?: string) {
   if (!(amount > 0)) return
   await editProfile(userId, (p) => {
-    const entry: SavingsEntry = { id: uid(), kind: 'retiro', date: todayStr(), amount: round2(amount), createdAt: Date.now() }
+    const entry: SavingsEntry = {
+      id: uid(),
+      kind: 'retiro',
+      date: todayStr(),
+      amount: round2(amount),
+      createdAt: Date.now(),
+    }
     if (note?.trim()) entry.note = note.trim()
     return { patch: { savings: [...(p.savings ?? []), entry] }, result: true }
   })
@@ -637,7 +745,11 @@ export async function updateDebt(id: string, data: Partial<DebtInput>) {
       const balance = round2(data.balance)
       const current = withBalance(d, await db.transactions.where('userId').equals(d.userId).toArray()).balance
       if (balance !== current) {
-        Object.assign(patch, { balance, balanceAnchor: balance, anchorAt: Date.now() })
+        Object.assign(patch, {
+          balance,
+          balanceAnchor: balance,
+          anchorAt: Date.now(),
+        })
         // Si el saldo real es mayor que el original (intereses, más compras), el progreso parte de ahí
         if (balance > d.originalBalance) patch.originalBalance = balance
       }
@@ -652,7 +764,13 @@ export async function deleteDebt(id: string) {
 
 export async function createAccount(
   userId: string,
-  data: { name: string; type: AccountType; initialBalance: number; currency: string; isPrimary?: boolean },
+  data: {
+    name: string
+    type: AccountType
+    initialBalance: number
+    currency: string
+    isPrimary?: boolean
+  },
 ) {
   const acc: Account = {
     id: uid(),
@@ -715,5 +833,53 @@ export async function reconcileToBank(userId: string, acc: Account, check: BankC
     all.filter((t) => t.checkpoint),
   )
   if (!fresh || fresh.matches || fresh.at.key !== check.at.key) return
-  await adjustBalance(acc, fresh.racha, fresh.bank, { id: reconcileId(acc.id, fresh), date: fresh.at.date, note: 'Ajuste con tu banco' })
+  await adjustBalance(acc, fresh.racha, fresh.bank, {
+    id: reconcileId(acc.id, fresh),
+    date: fresh.at.date,
+    note: 'Ajuste con tu banco',
+  })
+}
+
+/**
+ * "Sumarlo a lo que te queda": el dinero que traías de antes del periodo (`amount`) cuenta como disponible en el
+ * periodo que empieza en `periodStart`. `null` lo quita (vuelve a quedar aparte, como "de antes").
+ */
+export async function setCarryIn(userId: string, periodStart: string, amount: number | null) {
+  await editProfile(userId, (p) => {
+    const next = { ...(p.carryIn ?? {}) }
+    if (amount && amount > 0) next[periodStart] = Math.round(amount * 100) / 100
+    else delete next[periodStart]
+    return {
+      patch: { carryIn: Object.keys(next).length ? next : undefined },
+      result: true,
+    }
+  })
+}
+
+/**
+ * Cambia el día de pago. Lo que ya decidiste para el periodo actual (cuánto apartar y lo de antes que sumaste) pasa al
+ * periodo nuevo, para que no quede huérfano ni se vuelva a preguntar.
+ */
+export async function setPayday(userId: string, payday: number, today = todayStr()) {
+  await editProfile(userId, (p) => {
+    if (!Number.isInteger(payday) || payday < 1 || payday > 31 || p.payday === payday) return undefined
+    const from = payPeriod(p.payday, today)
+    const to = payPeriod(payday, today)
+    const patch: Partial<Profile> = { payday }
+    if (from.start !== to.start) {
+      const oldId = savingsDecisionId(from.start)
+      const newId = savingsDecisionId(to.start)
+      if (p.savings?.some((e) => e.id === oldId) && !p.savings.some((e) => e.id === newId)) {
+        patch.savings = p.savings.map((e) => (e.id === oldId ? { ...e, id: newId, date: to.start, end: to.end } : e))
+      }
+      const carry = p.carryIn?.[from.start]
+      if (carry !== undefined) {
+        const next = { ...p.carryIn }
+        delete next[from.start]
+        next[to.start] = carry
+        patch.carryIn = next
+      }
+    }
+    return { patch, result: true }
+  })
 }

@@ -34,7 +34,7 @@ export function stable(v: unknown): string {
 const eq = (a: unknown, b: unknown) => stable(a) === stable(b)
 
 /** Campos expresados en la moneda principal: viajan juntos cuando las monedas no coinciden. */
-export const MONEY_FIELDS = ['currency', 'rates', 'monthlyIncome', 'fixedExpenses', 'debtItems', 'monthlyDebtPayments', 'dailyLimit', 'debtPlan', 'savings'] as const
+export const MONEY_FIELDS = ['currency', 'rates', 'monthlyIncome', 'fixedExpenses', 'debtItems', 'monthlyDebtPayments', 'dailyLimit', 'debtPlan', 'savings', 'carryIn'] as const
 
 type Obj = Record<string, unknown>
 
@@ -101,7 +101,7 @@ export function mergeProfile(base: Profile | undefined, local: Profile, remote: 
   const out: Obj = {}
 
   // Campos genéricos (todo lo que no tiene regla propia)
-  const special = new Set(['userId', 'xp', 'freezes', 'achievements', 'frozenDays', 'checkIns', 'noSpendDays', 'customCategories', 'fixedExpenses', 'debtItems', 'rates', 'savings'])
+  const special = new Set(['userId', 'xp', 'freezes', 'achievements', 'frozenDays', 'checkIns', 'noSpendDays', 'customCategories', 'fixedExpenses', 'debtItems', 'rates', 'savings', 'carryIn'])
   const keys = new Set([...Object.keys(b), ...Object.keys(l), ...Object.keys(r)])
   for (const k of keys) if (!special.has(k)) out[k] = pick(b[k], l[k], r[k], hasBase)
 
@@ -143,6 +143,7 @@ export function mergeProfile(base: Profile | undefined, local: Profile, remote: 
     out.debtItems = mergeById(base?.debtItems, local.debtItems, remote.debtItems)
     out.rates = mergeMap(base?.rates, local.rates, remote.rates)
     out.savings = mergeById(base?.savings, local.savings, remote.savings)
+    out.carryIn = mergeMap(base?.carryIn, local.carryIn, remote.carryIn)
     // monthlyDebtPayments es la suma de debtItems: si la lista mezclada no es la de ningún lado, se recalcula
     const items = out.debtItems as MonthlyItem[] | undefined
     if (items && !eq(items, local.debtItems) && !eq(items, remote.debtItems)) out.monthlyDebtPayments = sumItems(items)

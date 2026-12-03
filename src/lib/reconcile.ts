@@ -114,7 +114,7 @@ export function bankCheck(account: Account, txs: Transaction[], checkpoints: Tra
 /**
  * Para explicar "Te queda" en "Este mes": en cada cuenta (de la moneda principal) que se ajustó o tiene saldo del
  * banco, cuánto hay (`total`: el banco si se sabe; si no, Racha) y cuánto venía de ANTES del periodo (`before`:
- * saldo inicial + ajustes + movimientos anteriores al periodo). Ese dinero no entra en "Te queda" (los ajustes nunca
+ * saldo inicial + ajustes, salvo los negativos del periodo, + movimientos anteriores al periodo). Ese dinero no entra en "Te queda" (los ajustes nunca
  * cuentan como ingreso). Solo cuentas con `before` ≥ BANK_DIFF_MIN.
  */
 export function carriedOver(p: {
@@ -132,9 +132,13 @@ export function carriedOver(p: {
     const adjusted = p.txs.some((t) => t.type === 'ajuste' && t.accountId === acc.id)
     if (!check && !adjusted) continue
     let before = acc.initialBalance
+    let periodAdj = 0
     for (const t of p.txs) {
-      if (t.type === 'ajuste' ? t.accountId === acc.id : t.date < p.periodStart) before += txEffect(t, acc.id)
+      if (t.type === 'ajuste' && t.accountId === acc.id && t.date >= p.periodStart) periodAdj += t.amount
+      else if (t.type === 'ajuste' ? t.accountId === acc.id : t.date < p.periodStart) before += txEffect(t, acc.id)
     }
+    // Ajustes del periodo, netos: si suben la cuenta son "de antes"; si la bajan ya se restan en "Te queda" (netAdjustOut)
+    before += Math.max(0, periodAdj)
     before = round2(before)
     if (before < BANK_DIFF_MIN) continue
     out.push({ id: acc.id, where: check ? 'En tu banco' : `En ${acc.name}`, total: check ? check.bank : (p.balances.get(acc.id) ?? 0), before })

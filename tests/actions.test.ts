@@ -20,6 +20,9 @@ import {
   deleteCustomCategory,
   removeDebtItem,
   saveCustomCategory,
+  saveTransaction,
+  setCarryIn,
+  setPayday,
   setRate,
   unlockAchievements,
 } from '../src/lib/actions'
@@ -64,6 +67,7 @@ async function main() {
         { id: 'f2', name: 'Internet', emoji: '📶', amount: 123_457 },
       ],
       debtPlan: { strategy: 'bola', extra: 200_000 },
+      carryIn: { '2026-11-15': 600_000 },
       customCategories: [{ id: 'c_x', name: 'Gatos', emoji: '🐱', color: '#f00', kind: 'gasto' }],
     })
     await changeMainCurrency(id, 'USD')
@@ -75,6 +79,7 @@ async function main() {
     ok(p.fixedExpenses?.[0].categoryId === 'vivienda' && p.fixedExpenses?.[1].name === 'Internet', 'COP→USD: los gastos fijos conservan nombre y categoría')
     ok(p.debtItems?.[0].amount === 200 && p.debtItems?.[0].name === 'Tarjeta', 'COP→USD: cuotas declaradas convertidas (800000→200)')
     ok(p.debtPlan?.extra === 50 && p.debtPlan?.strategy === 'bola', 'COP→USD: pago extra del plan convertido (200000→50) y estrategia intacta')
+    ok(p.carryIn?.['2026-11-15'] === 150, 'COP→USD: lo de antes sumado también se convierte (600000→150)')
     ok(p.savingsPct === 10 && p.payday === 15 && p.xp === 777 && p.customCategories?.length === 1, 'COP→USD: porcentaje, día de pago, XP y categorías no se tocan')
 
     // Y de vuelta: queda igual que al principio
@@ -224,7 +229,15 @@ async function main() {
       pending: true, smsText: text,
       smsExtraction: { type: 'gasto', amountText: '45.000,00', currency: 'COP', merchantText: 'EXITO CALLE 80', refText: '1234' },
     })
+    // "Todo bien" no confirma en bloque lo que leyó la IA (podría ser publicidad con un monto)
     await markReviewed(id, [id + 'p'])
+    ok((await db.transactions.get(id + 'p'))?.pending === true, 'Todo bien: un SMS leído por la IA sigue por revisar')
+    // Se confirma abriéndolo y guardándolo (como hace el formulario: sin pending ni el SMS)
+    const prev = (await db.transactions.get(id + 'p'))!
+    await saveTransaction(
+      { id: prev.id, userId: id, type: prev.type, amount: prev.amount, accountId: prev.accountId, categoryId: prev.categoryId, date: prev.date, createdAt: prev.createdAt, source: 'sms' },
+      false,
+    )
     const t = await db.transactions.get(id + 'p')
     const p = await get(id)
     ok(!!t && !t.pending && !t.smsText && t.reviewed === true, 'Por revisar confirmado: cuenta normal y sin el SMS guardado')
@@ -232,6 +245,11 @@ async function main() {
     ok(events.some((e) => e.kind === 'info' && /aprendió/.test(e.text)), 'Avisa que aprendió el formato')
     await discardPendingSms(id + 'p')
     ok(!(await db.transactions.get(id + 'p')), 'Descartar borra el movimiento')
+    // Descartar un ¿Repetido? marca al anotado a mano como ya emparejado (la próxima compra igual no queda escondida)
+    await db.transactions.add({ id: id + 'm', userId: id, type: 'gasto', amount: 18, accountId: 'acc-bc', date: '2026-11-30', createdAt: 1 })
+    await db.transactions.add({ id: id + 'd', userId: id, type: 'gasto', amount: 18, accountId: 'acc-bc', date: '2026-11-30', createdAt: 2, source: 'sms', pending: true, dupOf: id + 'm' })
+    await discardPendingSms(id + 'd')
+    ok(!(await db.transactions.get(id + 'd')) && (await db.transactions.get(id + 'm'))?.smsMatched === true, 'Descartar un repetido: el anotado a mano queda emparejado')
   }
 
   // --- Logros ----------------------------------------------------------------------------
@@ -355,6 +373,30 @@ async function main() {
     await db.transactions.put({ id: 'fx-' + id, userId: id, type: 'gasto', amount: 0, accountId: 'a', date: todayStr(), createdAt: 1, source: 'sms', pending: true, origAmount: 25, origCurrency: 'USD' })
     await markReviewed(id, ['fx-' + id])
     ok((await db.transactions.get('fx-' + id))?.pending === true, 'pendiente sin monto: sigue por revisar hasta que escribas el monto')
+  }
+
+  // --- Sumar lo de antes y cambiar el día de pago -------------------------------------------
+  {
+    const id = await newProfile({
+      payday: 30,
+      savings: [{ id: 'p:2026-11-30', kind: 'periodo', date: '2026-11-30', end: '2026-12-29', amount: 300, createdAt: 1 }],
+    })
+    await setCarryIn(id, '2026-11-30', 158.924)
+    ok((await get(id)).carryIn?.['2026-11-30'] === 158.92, 'sumar lo de antes: queda guardado para ese periodo (redondeado)')
+
+    // Pago el 30 → el 25 (hoy 3 dic): el periodo pasa de 30 nov a 25 nov; lo decidido se mueve, no se pierde
+    await setPayday(id, 25, '2026-12-03')
+    const p = await get(id)
+    ok(p.payday === 25, 'día de pago cambiado a 25')
+    ok(p.savings?.length === 1 && p.savings[0].id === 'p:2026-11-25' && p.savings[0].date === '2026-11-25' && p.savings[0].end === '2026-12-24' && p.savings[0].amount === 300, 'la decisión de ahorro pasa al periodo nuevo (25 nov – 24 dic)')
+    ok(p.carryIn?.['2026-11-25'] === 158.92 && !('2026-11-30' in (p.carryIn ?? {})), 'lo de antes sumado también pasa al periodo nuevo')
+
+    await setPayday(id, 0, '2026-12-03')
+    await setPayday(id, 32, '2026-12-03')
+    ok((await get(id)).payday === 25, 'días inválidos (0, 32) se ignoran')
+
+    await setCarryIn(id, '2026-11-25', null)
+    ok((await get(id)).carryIn === undefined, 'quitar lo sumado lo borra del perfil')
   }
 
   if (failures) {

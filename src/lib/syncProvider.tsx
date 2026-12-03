@@ -20,6 +20,8 @@ import { BigButton } from '../components/ui'
 
 interface SyncCtx extends SyncState {
   syncNow: () => void
+  /** Sube todo lo pendiente y espera a que llegue al servidor. true = no quedó nada sin subir. */
+  flush: () => Promise<boolean>
 }
 
 const Ctx = createContext<SyncCtx | null>(null)
@@ -235,7 +237,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       />
     )
   }
-  return <Ctx.Provider value={{ ...state, syncNow: () => void engine.current?.syncNow() }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ ...state, syncNow: () => void engine.current?.syncNow(), flush: () => engine.current?.flush() ?? Promise.resolve(true) }}>{children}</Ctx.Provider>
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

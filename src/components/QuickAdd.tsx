@@ -22,6 +22,8 @@ export interface QuickAddOptions {
   amount?: number
   /** Fecha con la que abre (YYYY-MM-DD; p. ej. "Agregar gasto de ayer") */
   date?: string
+  /** Se llama al cerrar (guardado, borrado o cancelado): p. ej. volver a la revisión de SMS */
+  onDone?: () => void
 }
 
 const Ctx = createContext<(o?: QuickAddOptions) => void>(() => {})
@@ -34,7 +36,12 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     key: 0,
   })
   const open = (opts: QuickAddOptions = {}) => setState((s) => ({ open: true, opts, key: s.key + 1 }))
-  const close = () => setState((s) => ({ ...s, open: false }))
+  const close = () => {
+    const done = state.open ? state.opts.onDone : undefined
+    setState((s) => ({ ...s, open: false }))
+    // Después de que la hoja empiece a cerrarse, para no abrir otra encima
+    if (done) window.setTimeout(done, 350)
+  }
   const e = state.opts.edit
   const title = e
     ? e.type === 'ajuste'

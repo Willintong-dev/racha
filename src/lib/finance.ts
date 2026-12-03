@@ -124,8 +124,8 @@ export function plannedSaving(profile: Pick<Profile, 'monthlyIncome' | 'savingsP
 
 /** Texto de la línea "− Ahorro" del desglose */
 export function savingLabel(profile: Pick<Profile, 'monthlyIncome' | 'savingsPct'>, saving: { amount: number; decided: boolean }) {
-  if (saving.decided && saving.amount === 0) return '− Ahorro (este mes no)'
-  if (saving.decided && Math.abs(saving.amount - pctSaving(profile)) > 0.005) return '− Ahorro (este mes)'
+  if (saving.decided && saving.amount === 0) return '− Ahorro (esta vez no)'
+  if (saving.decided && Math.abs(saving.amount - pctSaving(profile)) > 0.005) return '− Ahorro (esta vez)'
   return `− Ahorro (${profile.savingsPct ?? 0}%)`
 }
 
@@ -157,7 +157,7 @@ export function dayToDayBudget(
  * mensual declarado como "esperado", así el primer día del periodo no sale en cero si el banco se demora.
  */
 export function periodIncome(
-  profile: Pick<Profile, 'monthlyIncome'>,
+  profile: Pick<Profile, 'monthlyIncome' | 'carryIn'>,
   txs: Transaction[],
   toMain: ToMain,
   period: Period,
@@ -172,15 +172,32 @@ export function periodIncome(
     received += v
     if (t.categoryId === 'salario' || (expected > 0 && v >= expected / 2)) salary = true
   }
-  return { received, salaryArrived: salary, total: salary ? received : received + expected }
+  // Lo que traías de antes y decidiste sumar a este periodo ("Sumarlo a lo que te queda"): no es sueldo
+  const carry = Math.max(0, profile.carryIn?.[period.start] ?? 0)
+  return { received, salaryArrived: salary, carry, total: (salary ? received : received + expected) + carry }
 }
 
 /** Lo que salió de verdad (gastos de todo tipo, pagos únicos y abonos a deudas) en el periodo, antes de `before` (sin incluir). */
+/**
+ * Ajustes del periodo, NETOS por cuenta: si en total bajaron la cuenta (el banco tenía menos que Racha), esa plata
+ * salió sin anotarse y cuenta como salida en "Te queda". Si en total la subieron, no es ingreso: es "de antes"
+ * (ver carriedOver en reconcile.ts). Netear evita que un +X y luego un −X de la misma cuenta resten X.
+ */
+export function netAdjustOut(txs: Transaction[], toMain: ToMain, inRange: (date: string) => boolean) {
+  const net = new Map<string, number>()
+  for (const t of txs) if (t.type === 'ajuste' && inRange(t.date)) net.set(t.accountId, (net.get(t.accountId) ?? 0) + t.amount)
+  let out = 0
+  for (const [acc, n] of net) if (n < 0) out += toMain(-n, acc)
+  return out
+}
+
 function periodOut(txs: Transaction[], toMain: ToMain, period: Period, before: string) {
   let s = 0
-  for (const t of txs)
-    if ((t.type === 'gasto' || t.type === 'pago_deuda') && t.date >= period.start && t.date < before) s += toMain(t.amount, t.accountId)
-  return s
+  for (const t of txs) {
+    if (t.date < period.start || t.date >= before) continue
+    if (t.type === 'gasto' || t.type === 'pago_deuda') s += toMain(t.amount, t.accountId)
+  }
+  return s + netAdjustOut(txs, toMain, (d) => d >= period.start && d < before)
 }
 
 /**
@@ -189,7 +206,7 @@ function periodOut(txs: Transaction[], toMain: ToMain, period: Period, before: s
  * lo bajan cuando los pagas. Sin ingreso: el límite diario fijo del perfil. undefined = no hay límite.
  */
 export function makeLimitOf(p: {
-  profile: Pick<Profile, 'monthlyIncome' | 'savingsPct' | 'savings' | 'payday' | 'dailyLimit'>
+  profile: Pick<Profile, 'monthlyIncome' | 'savingsPct' | 'savings' | 'payday' | 'dailyLimit' | 'carryIn'>
   txs: Transaction[]
   toMain: ToMain
 }): (date: string) => number | undefined {
@@ -340,6 +357,8 @@ export interface MonthBalance {
   incomeReceived: number
   /** true = ya llegó el sueldo de este periodo */
   salaryArrived: boolean
+  /** Lo de antes del periodo que sumaste a este periodo (ya está incluido en incomeUsed) */
+  carryIn: number
   /** Ahorro del periodo: lo que decidiste apartar o, sin decisión, savingsPct del ingreso */
   saving: number
   /** true = ya decidiste cuánto apartar en este periodo */
@@ -354,6 +373,8 @@ export interface MonthBalance {
   oneOffSpent: number
   /** Abonos a deudas en el periodo */
   debtPaid: number
+  /** Ajustes negativos del periodo: plata que salió sin anotarse */
+  adjustOut: number
   /** Todo lo que salió en el periodo */
   totalOut: number
   /** budget − totalOut (negativo = te pasaste) */
@@ -387,7 +408,7 @@ export interface MonthBalance {
  * Devuelve undefined si no hay ingreso mensual.
  */
 export function monthBalance(p: {
-  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'savingsPct' | 'savings' | 'payday' | 'dailyLimit'>
+  profile: Pick<Profile, 'monthlyIncome' | 'fixedExpenses' | 'savingsPct' | 'savings' | 'payday' | 'dailyLimit' | 'carryIn'>
   debts: Debt[]
   txs: Transaction[]
   toMain: ToMain
@@ -410,6 +431,7 @@ export function monthBalance(p: {
   let oneOffSpent = 0
   let fixedSpent = 0
   let debtPaid = 0
+  const adjOut = netAdjustOut(txs, toMain, (d) => d >= period.start && d <= today)
   for (const t of txs) {
     if (t.date < period.start || t.date > today) continue
     const v = toMain(t.amount, t.accountId)
@@ -422,8 +444,9 @@ export function monthBalance(p: {
       }
     } else if (t.type === 'pago_deuda') debtPaid += v
   }
-  const totalOut = variableSpent + fixedSpent + oneOffSpent + debtPaid
-  const remaining = budget - totalOut
+  const totalOut = variableSpent + fixedSpent + oneOffSpent + debtPaid + adjOut
+  // Redondeado a centavos: sumas de decimales no deben dejar "te pasaste por 0,00"
+  const remaining = Math.round((budget - totalOut) * 100) / 100
   const due = dueItems(profile, p.debts, txs, toMain, p.convert, period, today)
   const duePending = due.filter((d) => !d.paid).reduce((s, d) => s + d.amount, 0)
 
@@ -431,12 +454,13 @@ export function monthBalance(p: {
   const day = daysBetween(period.start, today) + 1
   const daysLeft = daysInMonth - day + 1
   const todayLimit = makeLimitOf({ profile, txs, toMain })(today) ?? 0
-  const status: MonthStatus = remaining < 0 ? 'rojo' : spentToday > todayLimit + 0.005 ? 'amarillo' : 'verde'
+  const status: MonthStatus = remaining < -0.005 ? 'rojo' : spentToday > todayLimit + 0.005 ? 'amarillo' : 'verde'
   return {
     income,
     incomeUsed: inc.total,
     incomeReceived: inc.received,
     salaryArrived: inc.salaryArrived,
+    carryIn: inc.carry,
     saving,
     savingDecided: planned.decided,
     budget,
@@ -444,6 +468,7 @@ export function monthBalance(p: {
     fixedSpent,
     oneOffSpent,
     debtPaid,
+    adjustOut: adjOut,
     totalOut,
     remaining,
     due,

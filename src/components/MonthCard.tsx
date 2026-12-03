@@ -5,21 +5,22 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useData } from '../lib/data'
 import { monthBalance, savingLabel, type MonthStatus } from '../lib/finance'
 import { carriedOver } from '../lib/reconcile'
+import { setCarryIn } from '../lib/actions'
 import { money, parseDate, todayStr } from '../lib/format'
 import { AnimatedMoney } from './ui'
 
 const STATUS: Record<MonthStatus, { color: string; emoji: string; text: string }> = {
   verde: { color: '#34d399', emoji: '🟢', text: 'Vas bien' },
   amarillo: { color: '#fbbf24', emoji: '🟡', text: 'Vas más rápido de lo planeado' },
-  rojo: { color: '#f87171', emoji: '🔴', text: 'Estás en rojo este periodo' },
+  rojo: { color: '#f87171', emoji: '🔴', text: 'Estás en rojo' },
 }
 
 /** "2026-11-25" → "25 nov" */
 const shortDate = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '')
 
-/** "Este mes" (de día de pago a día de pago): cuánto te queda para el día a día y si vas a buen ritmo. */
+/** "Este sueldo" (de día de pago a día de pago): cuánto te queda para el día a día y si vas a buen ritmo. */
 export function MonthCard() {
-  const { profile, debts, txs, toMain, convert, accounts, checkpoints, balances, main } = useData()
+  const { userId, profile, debts, txs, toMain, convert, accounts, checkpoints, balances, main } = useData()
   const navigate = useNavigate()
   const reduce = useReducedMotion()
   const [open, setOpen] = useState(false)
@@ -43,7 +44,7 @@ export function MonthCard() {
         <span className="flex-1 text-sm">
           <b>Agrega tu ingreso mensual</b>
           <br />
-          <span className="text-muted">Así te digo si este mes vas bien o estás en rojo.</span>
+          <span className="text-muted">Así te digo si vas bien o estás en rojo.</span>
         </span>
         <ChevronRight className="text-muted" />
       </motion.button>
@@ -58,27 +59,103 @@ export function MonthCard() {
   const pacePct = b.day / b.daysInMonth
   const bigValue = Math.abs(b.remaining)
   const spring = reduce ? { duration: 0 } : { type: 'spring' as const, damping: 22, stiffness: 90 }
+  const since = shortDate(b.period.start)
+  // Lo que había antes del periodo en tus cuentas, y cuánto de eso todavía no sumas a "Te queda"
+  const beforeTotal = Math.round(carried.reduce((sum, c) => sum + c.before, 0) * 100) / 100
+  const notAdded = Math.round((beforeTotal - b.carryIn) * 100) / 100
+  const toggle = () => setOpen((o) => !o)
+  // Sin día de pago, el periodo es el mes calendario: no lo llamamos "sueldo"
+  const hasPayday = !!profile.payday
+  const unit = hasPayday ? 'este sueldo' : 'este mes'
+  // Puente completo con el banco: parte del saldo del banco y termina EXACTO en "Te queda" (lo que no se explica va en "Otros")
+  const bankTotal = Math.round(carried.reduce((sum, c) => sum + c.total, 0) * 100) / 100
+  const expected = b.salaryArrived ? 0 : Math.round((b.incomeUsed - b.carryIn - b.incomeReceived) * 100) / 100
+  const bridgeBefore = Math.max(0, notAdded)
+  const others = Math.round((b.remaining - (bankTotal - bridgeBefore - b.saving + expected)) * 100) / 100
+  const accName = (id: string) => accounts.find((a) => a.id === id)?.name ?? ''
 
   return (
-    <motion.button
-      type="button"
-      data-testid="month-card"
-      whileTap={reduce ? undefined : { scale: 0.98 }}
-      onClick={() => setOpen((o) => !o)}
-      aria-expanded={open}
-      className="mt-4 block w-full rounded-3xl bg-card p-4 text-left"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-bold tracking-wider text-muted uppercase">Este mes · {shortDate(b.period.start)} – {shortDate(b.period.end)}</p>
-        <motion.span animate={{ rotate: open ? 180 : 0 }} transition={reduce ? { duration: 0 } : undefined} className="text-muted">
-          <ChevronDown size={18} />
-        </motion.span>
-      </div>
+    <div data-testid="month-card" className="mt-4 block w-full rounded-3xl bg-card p-4 text-left">
+      <button type="button" onClick={toggle} aria-expanded={open} className="-m-2 block w-[calc(100%+1rem)] rounded-2xl p-2 text-left">
+        <span className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold tracking-wider text-muted uppercase">
+            {hasPayday ? 'Este sueldo' : 'Este mes'} · {since} – {shortDate(b.period.end)}
+          </span>
+          <motion.span animate={{ rotate: open ? 180 : 0 }} transition={reduce ? { duration: 0 } : undefined} className="text-muted">
+            <ChevronDown size={18} />
+          </motion.span>
+        </span>
+        <span className="mt-1 block text-sm font-bold text-muted">{over ? 'Te pasaste por' : `Te queda de ${unit}`}</span>
+        <span className="block text-3xl font-black tabular-nums" style={{ color: over ? s.color : undefined }}>
+          {reduce ? money(bigValue) : <AnimatedMoney value={bigValue} />}
+        </span>
+        <span className="sr-only">{open ? 'Ocultar cómo se calcula' : 'Ver cómo se calcula'}</span>
+      </button>
+      {!hasPayday && (
+        <button type="button" onClick={() => navigate('/perfil')} className="mt-1 min-h-11 text-xs font-bold text-accent">
+          📅 Dinos qué día te pagan
+        </button>
+      )}
 
-      <p className="mt-1 text-sm font-bold text-muted">{over ? 'Te pasaste por' : 'Te quedan'}</p>
-      <p className="text-3xl font-black tabular-nums" style={{ color: over ? s.color : undefined }}>
-        {reduce ? money(bigValue) : <AnimatedMoney value={bigValue} />}
-      </p>
+      {/* Puente con el banco: del saldo del banco a "Te queda", paso a paso */}
+      {carried.length > 0 && (
+        <div className="mt-2 rounded-2xl bg-white/5 p-3 text-xs tabular-nums" data-testid="bank-bridge">
+          <p className="mb-1 font-bold text-muted">¿Por qué no es lo mismo que tu banco?</p>
+          {carried.map((c) => (
+            <HowLine key={c.id} label={`🏦 ${carried.length > 1 ? `En ${accName(c.id)}` : c.where}`} value={money(c.total)} />
+          ))}
+          {bridgeBefore >= 1 && <HowLine label={`− Lo que tenías antes del ${since}`} value={money(bridgeBefore)} />}
+          {b.saving > 0 && <HowLine label={savingLabel(profile, { amount: b.saving, decided: b.savingDecided })} value={money(b.saving)} />}
+          {expected >= 1 && <HowLine label="+ Sueldo que aún no llega" value={money(expected)} />}
+          {Math.abs(others) >= 1 && (
+            <HowLine label={`${others > 0 ? '+' : '−'} Otros (otras cuentas o lo que el banco aún no ve)`} value={money(Math.abs(others))} />
+          )}
+          <div className="my-1 h-px bg-line" />
+          <HowLine label={over ? '= Te pasaste por' : `= Te queda de ${unit}`} value={money(Math.abs(b.remaining))} strong />
+          {notAdded >= 1 ? (
+            <>
+              <p className="mt-2 text-muted">
+                <b className="text-ink">{money(notAdded)}</b> ya lo tenías antes del {since}. Si quieres usarlo en {unit}, súmalo.
+              </p>
+              <button
+                type="button"
+                onClick={() => void setCarryIn(userId, b.period.start, beforeTotal)}
+                className="mt-2 min-h-11 rounded-full bg-accent/20 px-4 text-xs font-extrabold text-accent"
+              >
+                ➕ Sumarlo a lo que te queda
+              </button>
+            </>
+          ) : (
+            b.carryIn > 0 && (
+              <div className="mt-2 flex items-center justify-between gap-2 text-muted">
+                <span>
+                  Incluye <b className="text-ink">{money(b.carryIn)}</b> que tenías de antes del {since}.
+                  {notAdded <= -1 && (
+                    <>
+                      {' '}
+                      Pero ahora tus cuentas muestran solo <b className="text-ink">{money(Math.max(0, beforeTotal))}</b> de antes.{' '}
+                      <button
+                        type="button"
+                        onClick={() => void setCarryIn(userId, b.period.start, beforeTotal >= 1 ? beforeTotal : null)}
+                        className="min-h-11 font-bold text-accent underline"
+                      >
+                        Actualizar
+                      </button>
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void setCarryIn(userId, b.period.start, null)}
+                  className="min-h-11 shrink-0 rounded-full bg-card2 px-4 font-bold text-accent"
+                >
+                  Quitar
+                </button>
+              </div>
+            )
+          )}
+        </div>
+      )}
 
       {/* Barra: gastado vs presupuesto, con la marca de "dónde deberías ir hoy" */}
       <div className="relative mt-3 pt-4">
@@ -116,10 +193,10 @@ export function MonthCard() {
       <p className="mt-0.5 text-xs text-muted">
         {b.perDayLeft > 0 ? (
           <>
-            Puedes gastar <b className="text-ink">{money(b.perDayLeft)}/día</b> {b.daysLeft === 1 ? 'hoy, último día antes del pago' : `los ${b.daysLeft} días que quedan`}
+            Puedes gastar <b className="text-ink">{money(b.perDayLeft)}{b.daysLeft === 1 ? '' : '/día'}</b> {b.daysLeft === 1 ? (hasPayday ? 'hoy, el último día antes de tu pago' : 'hoy, el último día del mes') : `los ${b.daysLeft} días que quedan`}
           </>
         ) : b.budget <= 0 ? (
-          'Tu ahorro usa todo lo que entró este periodo.'
+          `Tu ahorro usa todo lo que entró ${unit}.`
         ) : (
           `Trata de no sumar más gastos del día a día ${b.daysLeft === 1 ? 'hoy' : `en los ${b.daysLeft} días que quedan`}.`
         )}
@@ -128,7 +205,7 @@ export function MonthCard() {
       {pending.length > 0 && (
         <div className="mt-3 rounded-2xl bg-white/5 p-3">
           <p className="text-xs font-bold text-muted">
-            📌 Por pagar este mes: <b className="text-ink">{money(b.duePending)}</b>
+            📌 Por pagar {hasPayday ? 'de este sueldo' : 'este mes'}: <b className="text-ink">{money(b.duePending)}</b>
             {b.remaining >= 0 && b.remaining < b.duePending && <span className="text-warn"> · no te alcanza con lo que te queda</span>}
           </p>
           <ul className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
@@ -150,7 +227,11 @@ export function MonthCard() {
             className="overflow-hidden"
           >
             <div className="mt-3 border-t border-line pt-2 text-xs tabular-nums">
-              <HowLine label={b.salaryArrived ? 'Ingresos del periodo' : 'Ingreso esperado (aún no llega el sueldo)'} value={money(b.incomeUsed)} />
+              <HowLine
+                label={b.salaryArrived ? `Ingresos de ${unit}` : 'Ingreso esperado (aún no llega el sueldo)'}
+                value={money(b.incomeUsed - b.carryIn)}
+              />
+              {b.carryIn > 0 && <HowLine label="+ Lo que tenías de antes" value={money(b.carryIn)} />}
               <HowLine label={savingLabel(profile, { amount: b.saving, decided: b.savingDecided })} value={money(b.saving)} />
               <div className="my-1 h-px bg-line" />
               <HowLine label="= Para gastar" value={money(b.budget)} strong />
@@ -158,6 +239,7 @@ export function MonthCard() {
               <HowLine label="− Gastos del día a día" value={money(b.variableSpent)} />
               {b.oneOffSpent > 0 && <HowLine label="− Pagos únicos" value={money(b.oneOffSpent)} />}
               {b.debtPaid > 0 && <HowLine label="− Abonos a deudas" value={money(b.debtPaid)} />}
+              {b.adjustOut > 0 && <HowLine label="− Ajustes al banco (gastos sin anotar)" value={money(b.adjustOut)} />}
               <div className="my-1 h-px bg-line" />
               <HowLine label={over ? '= Te pasaste por' : '= Te queda'} value={money(Math.abs(b.remaining))} strong />
               <p className="mt-2 text-muted">
@@ -168,12 +250,6 @@ export function MonthCard() {
                 Límite de hoy: <b className="text-ink">{money(b.todayLimit)}</b>. Se recalcula cada mañana con lo que te queda: si un día gastas menos, los
                 siguientes suben; si te pasas, bajan.
               </p>
-              {carried.map((c) => (
-                <p key={c.id} className="mt-1 text-muted">
-                  🏦 {c.where} hay <b className="text-ink">{money(c.total)}</b>: <b className="text-ink">{money(c.before)}</b> venían de antes del{' '}
-                  {shortDate(b.period.start)} y no cuentan en “Te queda”.
-                </p>
-              ))}
               {!b.salaryArrived && (
                 <p className="mt-1 text-muted">
                   Ingresos registrados: <b className="text-ink">{money(b.incomeReceived)}</b>. Mientras no llega el sueldo, contamos con tu ingreso mensual de{' '}
@@ -184,7 +260,7 @@ export function MonthCard() {
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.button>
+    </div>
   )
 }
 

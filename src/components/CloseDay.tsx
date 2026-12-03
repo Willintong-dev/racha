@@ -4,6 +4,7 @@ import { useData } from '../lib/data'
 import { addDays, money, todayStr } from '../lib/format'
 import { onOpenReview, takeOpenReview } from '../lib/openReview'
 import { checkIn, discardPendingSms, markNoSpend, markReviewed } from '../lib/actions'
+import { ConfirmButton } from './ConfirmButton'
 import { quietDays } from '../lib/streak'
 import { Flame } from './Flame'
 import { useQuickAdd } from './QuickAdd'
@@ -31,6 +32,8 @@ export function CloseDayCard() {
   // Primero los de bancos nuevos ("por revisar": no cuentan hasta confirmarlos), luego los automáticos sin revisar
   const pending = [...pendingSms, ...txs.filter((t) => t.source === 'sms' && !t.reviewed && t.createdAt >= since)]
   const hasNew = pendingSms.length > 0
+  // "Todo bien" no confirma estos (ver markReviewed): repetidos, sin monto, o leídos por la IA / un banco nuevo
+  const manualOnly = pendingSms.filter((t) => t.dupOf || !(t.amount > 0) || t.smsText || t.smsExtraction)
   // "Ayer no anotaste nada": solo por ayer (el día callado más reciente), y no antes de tu primer día en la app
   const today = todayStr()
   const yesterday = addDays(today, -1)
@@ -78,7 +81,9 @@ export function CloseDayCard() {
                   }`
                 : ''}
             </b>
-            <span className="block text-muted">No cuenta en tus saldos hasta que lo confirmes</span>
+            <span className="block text-muted">
+              {pendingSms.length === 1 ? 'No cuenta en tus saldos hasta que lo confirmes' : 'No cuentan en tus saldos hasta que los confirmes'}
+            </span>
           </span>
           <span className="shrink-0 rounded-xl bg-warn px-3 py-1.5 text-xs font-black text-black">Revisar</span>
         </motion.button>
@@ -186,13 +191,13 @@ export function CloseDayCard() {
         <p className="-mt-1 mb-3 text-sm text-muted">Toca uno para cambiar la categoría o el monto. Si todo está bien, confírmalos de una.</p>
         {pendingSms.some((t) => t.smsText) && (
           <p className="mb-3 rounded-2xl bg-warn/10 px-3 py-2 text-xs text-warn">
-            🕓 <b>Banco nuevo:</b> Racha lo entendió por su cuenta. Revísalo; al confirmarlo aprende el formato y los siguientes entran solos. Si no
-            es un movimiento, tócale la ✕.
+            🕓 <b>Banco nuevo:</b> Racha lo entendió por su cuenta. Ábrelo y guárdalo para confirmarlo (así aprende el formato y los siguientes
+            entran solos); «Todo bien» no confirma estos. Si es publicidad o no es un movimiento, tócale la ✕.
           </p>
         )}
         {pendingSms.some((t) => t.dupOf) && (
           <p className="mb-3 rounded-2xl bg-warn/10 px-3 py-2 text-xs text-warn">
-            🔁 <b>¿Repetido?</b> Ya anotaste uno igual a mano. Si es el mismo, tócale la ✕; si es otro gasto, ábrelo y guárdalo.
+            🔁 <b>¿Repetido?</b> Ya hay uno igual registrado (a mano o por otro SMS). Si es el mismo, tócale la ✕; si es otro, ábrelo y guárdalo.
           </p>
         )}
         {pendingSms.some((t) => !(t.amount > 0)) && (
@@ -207,41 +212,51 @@ export function CloseDayCard() {
                 type="button"
                 onClick={() => {
                   setReviewOpen(false)
-                  quickAdd({ edit: tx })
+                  // Al guardar (o cancelar) vuelve a la revisión si quedan otros
+                  quickAdd({ edit: tx, onDone: () => setReviewOpen(true) })
                 }}
                 className="min-w-0 flex-1 text-left"
               >
                 <TxRow tx={tx} />
               </button>
               {tx.pending && (
-                <button
-                  type="button"
-                  onClick={() => void discardPendingSms(tx.id)}
-                  className="mr-2 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-bad/15 font-black text-bad"
-                  aria-label="No es un movimiento"
+                <ConfirmButton
+                  onConfirm={() => discardPendingSms(tx.id)}
+                  ask="¿Borrar?"
+                  label="No es un movimiento"
+                  className="mr-2 min-w-11 shrink-0 rounded-full bg-bad/15 text-xs font-black"
                 >
                   ✕
-                </button>
+                </ConfirmButton>
               )}
             </div>
           ))}
         </div>
         <SheetFooter>
+          {manualOnly.length > 0 && (
+            <p className="mb-2 text-center text-xs text-muted">
+              {manualOnly.length === 1 ? 'Hay 1 que tienes que abrir para confirmarlo' : `Hay ${manualOnly.length} que tienes que abrir uno por uno`} (o
+              borrarlo con la ✕).
+            </p>
+          )}
           <button
             type="button"
             disabled={busy}
             onClick={() =>
               run(async () => {
-                await markReviewed(
-                  userId,
-                  pending.map((t) => t.id),
-                )
-                setReviewOpen(false)
+                if (pending.length > manualOnly.length) {
+                  await markReviewed(
+                    userId,
+                    pending.map((t) => t.id),
+                  )
+                }
+                // Si quedan de los que hay que abrir uno por uno (y acabas de confirmar otros), la hoja sigue abierta
+                if (!manualOnly.length || pending.length === manualOnly.length) setReviewOpen(false)
               })
             }
             className="grad w-full rounded-2xl py-3.5 text-lg font-black text-white disabled:opacity-50"
           >
-            Todo bien ✓
+            {pending.length > manualOnly.length ? (manualOnly.length ? 'Confirmar los demás ✓' : 'Todo bien ✓') : 'Cerrar'}
           </button>
         </SheetFooter>
       </Sheet>

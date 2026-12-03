@@ -67,6 +67,13 @@ async function makeStore(opts: { profile?: Record<string, unknown> | null; accou
       d.data = data
       return true
     },
+    async replaceDoc(userId, kind, id, data) {
+      const d = docs.get(key(userId, kind, id))
+      if (!d || d.deleted) return false
+      d.data = data
+      return true
+    },
+    recheckDelayMs: 0,
   }
   return store
 }
@@ -453,6 +460,67 @@ const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'CO
   const r = await ingestBatch({ token: TOKEN, messages: [SALARY], today: '2026-12-02' }, s, NOW)
   ok(r.body.pending === 1 && r.body.created === 0, `salario ya registrado por otro SMS: queda ¿Repetido? (${r.body.message})`)
 }
+{
+  // SMS en vivo: si ya lo anotaste a mano, queda ¿Repetido? (antes solo pasaba en la carga en bloque)
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
+  s.docs.set(`${UID}|transaction|m1`, { data: { userId: UID, type: 'gasto', amount: 84.5, accountId: 'cash', date: '2026-11-30', note: 'Mercado' }, deleted: false })
+  const r = await ingest({ token: TOKEN, text: CARD }, s, NOW)
+  const t = s.get(String(r.body.id))
+  ok(r.body.status === 'pending' && t?.dupOf === 'm1' && /a mano/.test(r.body.message), `en vivo: igual a uno anotado a mano → por revisar (${r.body.message})`)
+}
+{
+  // Dos compras iguales por SMS (mismo monto y día, SMS distintos) son dos compras: no es repetido
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
+  const a1 = await ingest({ token: TOKEN, text: CARD }, s, NOW)
+  const a2 = await ingest({ token: TOKEN, text: CARD.replace('at 20:25', 'at 21:40').replace('13,044.68', '12,960.18') }, s, NOW)
+  ok(a1.body.status === 'created' && a2.body.status === 'created', `dos compras iguales por SMS: las dos cuentan (${a1.body.status}, ${a2.body.status})`)
+  const b = await ingestBatch({ token: TOKEN, messages: [CARD.replace('at 20:25', 'at 22:10')], today: '2026-12-02' }, s, NOW)
+  ok(b.body.created === 1 && b.body.pending === 0, `en bloque tampoco: otra compra igual por SMS entra normal (${b.body.message})`)
+}
+{
+  // Salario que llega por dos SMS en la MISMA carga (transferencia de 14.500 + nómina): uno queda ¿Repetido?
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  const IN = CREDIT.replace('QAR 75.00', 'QAR 14,500.00').replace('29-Nov-26', '25-Nov-26')
+  const r = await ingestBatch({ token: TOKEN, messages: [IN, SALARY], today: '2026-12-02' }, s, NOW)
+  ok(r.body.created === 1 && r.body.pending === 1, `mismo bloque: uno cargado y el otro ¿Repetido? (${r.body.message})`)
+  const live = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  await ingest({ token: TOKEN, text: IN }, live, NOW)
+  const sal = await ingest({ token: TOKEN, text: SALARY }, live, NOW)
+  ok(sal.body.status === 'pending' && /otro SMS/.test(sal.body.message), `en vivo: la nómina después de la transferencia igual → ¿Repetido? (${sal.body.message})`)
+}
 
+{
+  // Dos SMS del mismo salario a la vez (ninguno ve al otro antes de guardarse): solo uno cuenta
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true } } })
+  const IN = CREDIT.replace('QAR 75.00', 'QAR 14,500.00').replace('29-Nov-26', '25-Nov-26')
+  const [x, y] = await Promise.all([ingest({ token: TOKEN, text: IN }, s, NOW), ingest({ token: TOKEN, text: SALARY }, s, NOW)])
+  const sts = [x.body.status, y.body.status].sort().join(',')
+  const counted = [x, y].filter((r) => !s.get(String(r.body.id))?.pending).length
+  ok(counted === 1 && sts === 'created,pending', `a la vez: uno cuenta y el otro ¿Repetido? (${sts})`)
+}
+{
+  // Un anotado a mano que ya tiene su SMS repetido no esconde una segunda compra igual
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
+  s.docs.set(`${UID}|transaction|m1`, { data: { userId: UID, type: 'gasto', amount: 84.5, accountId: 'cash', date: '2026-11-30', note: 'Mercado' }, deleted: false })
+  const a1 = await ingest({ token: TOKEN, text: CARD }, s, NOW)
+  ok(a1.body.status === 'pending', 'primer SMS: ¿Repetido? del anotado a mano')
+  const a2 = await ingest({ token: TOKEN, text: CARD.replace('at 20:25', 'at 21:40').replace('13,044.68', '12,960.18') }, s, NOW)
+  ok(a2.body.status === 'created', `segunda compra igual (el primero aún sin revisar): entra normal (${a2.body.status})`)
+  // Y si el usuario ya descartó el repetido (marca smsMatched en el anotado a mano), tampoco
+  const s2 = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
+  s2.docs.set(`${UID}|transaction|m1`, { data: { userId: UID, type: 'gasto', amount: 84.5, accountId: 'cash', date: '2026-11-30', note: 'Mercado', smsMatched: true }, deleted: false })
+  const b1 = await ingest({ token: TOKEN, text: CARD }, s2, NOW)
+  ok(b1.body.status === 'created', `ya emparejado y descartado: la compra nueva entra normal (${b1.body.status})`)
+}
+{
+  // Deshacer una carga y volver a cargar: los saldos del banco (puntos de control) también vuelven
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, ownerNames: ['Willintong Ramirez Rodriguez'], accounts: { '3101': 'cur', '3001': 'cur' } } } })
+  const r1 = await ingestBatch({ token: TOKEN, messages: [OWN], today: '2026-12-02' }, s, NOW)
+  const cpId = [...s.docs.entries()].find(([, d]) => d.data.checkpoint)?.[0]
+  ok(!!cpId, `carga: guarda el punto de control (${r1.body.message})`)
+  s.docs.get(cpId!)!.data.undone = true
+  await ingestBatch({ token: TOKEN, messages: [OWN], today: '2026-12-02' }, s, NOW)
+  ok(s.docs.get(cpId!)!.data.undone !== true, 'al volver a cargar, el punto de control revive')
+}
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
 if (failures) process.exit(1)

@@ -52,6 +52,10 @@ export interface IngestStore {
    * true = se revivió. Los borrados nunca se reviven.
    */
   reviveUndone?(userId: string, kind: 'transaction', id: string, data: Record<string, unknown>): Promise<boolean>
+  /** Reemplaza los datos de un documento no borrado (para dejar "por revisar" un ingreso repetido). true = se cambió. */
+  replaceDoc?(userId: string, kind: 'transaction', id: string, data: Record<string, unknown>): Promise<boolean>
+  /** Espera antes de volver a mirar si llegó un ingreso igual a la vez (ms). Por defecto 1500. */
+  recheckDelayMs?: number
 }
 
 /**
@@ -171,12 +175,47 @@ interface UserCtx {
   mainCur: string
 }
 
-/** Movimiento anotado a mano (para no duplicarlo al cargar SMS viejos) */
+/** Movimiento ya registrado (anotado a mano o por otro SMS): para no contar dos veces lo mismo */
 interface ManualTx {
   id: string
   type: string
   amount: number
   date: string
+  /** Llegó por SMS (no anotado a mano) */
+  sms: boolean
+}
+
+/** Movimientos ya registrados que pueden ser "el mismo" que un SMS nuevo (sin por revisar, deshechos ni puntos de control) */
+function twinCandidates(docs: Record<string, unknown>[], from: string): ManualTx[] {
+  // Los que ya tienen su gemelo (otro SMS "¿Repetido?" apunta a él, o el usuario ya dijo que ese SMS era este) no
+  // vuelven a servir: si no, una segunda compra igual quedaría escondida como repetida
+  const claimed = new Set(docs.filter((t) => typeof t.dupOf === 'string' && !t.undone).map((t) => t.dupOf as string))
+  return docs
+    .filter(
+      (t) =>
+        !t.undone &&
+        !t.pending &&
+        !t.checkpoint &&
+        !t.smsMatched &&
+        !claimed.has(String(t.id)) &&
+        (t.type === 'gasto' || t.type === 'ingreso') &&
+        typeof t.amount === 'number' &&
+        typeof t.date === 'string' &&
+        t.date >= from,
+    )
+    .map((t) => ({ id: String(t.id), type: String(t.type), amount: t.amount as number, date: t.date as string, sms: t.source === 'sms' }))
+}
+
+/**
+ * ¿Este SMS es el mismo movimiento que uno ya registrado? Mismo tipo, mismo monto (±0,01) y ±1 día.
+ * Contra uno anotado a mano: cualquier gasto o ingreso. Contra otro SMS: solo ingresos (el salario puede llegar como
+ * "transferencia a tu nombre" y como "nómina"); dos SMS de gasto distintos son dos compras (el mismo SMS repetido ya
+ * se reconoce por su texto).
+ */
+function findTwin(pool: { txs: ManualTx[]; used: Set<string> }, id: string, type: string, amount: number, date: string) {
+  return pool.txs.find(
+    (m) => m.id !== id && !pool.used.has(m.id) && m.type === type && (!m.sms || type === 'ingreso') && Math.abs(m.amount - amount) <= 0.01 && dayGap(m.date, date) <= 1,
+  )
 }
 
 /** Opciones de la carga en bloque ("Cargar SMS del mes") */
@@ -185,7 +224,11 @@ interface OneOpts {
   fallbackDate?: string
   /** Inicio del periodo (último día de pago): lo anterior se salta. En bloque, un SMS sin fecha también se salta. */
   since?: string
-  /** Movimientos anotados a mano: si uno es igual (tipo, monto y ±1 día), el SMS queda "por revisar" como posible repetido */
+  /**
+   * Movimientos ya registrados (carga en bloque): si uno es igual (ver findTwin), el SMS queda "por revisar" como
+   * posible repetido. Lo que se crea en el bloque se agrega, para comparar también entre SMS del mismo bloque.
+   * Sin esto (SMS en vivo) se consultan los de ±1 día.
+   */
   manual?: { txs: ManualTx[]; used: Set<string> }
 }
 
@@ -360,7 +403,9 @@ async function ingestOne(
       checkpoint: true,
       ...bankInfo,
     }
-    const created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
+    let created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
+    // En bloque: un saldo del banco de una carga deshecha vuelve a entrar (si no, se pierde para siempre)
+    if (!created && opts.since && store.reviveUndone) created = await store.reviveUndone(userId, 'transaction', id, doc)
     if (!created) return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
     return res(200, 'ignored', 'Movimiento entre tus cuentas: Racha guardó el saldo del banco', id)
   }
@@ -415,29 +460,62 @@ async function ingestOne(
     doc.pending = true
   }
 
-  // Carga en bloque: si ya anotaste uno igual a mano, queda "por revisar" (no se suma dos veces)
-  const pool = opts.manual
-  const twin =
-    pool && amount > 0
-      ? pool.txs.find(
-          (m) => m.id !== id && !pool.used.has(m.id) && m.type === draft.type && Math.abs(m.amount - amount) <= 0.01 && dayGap(m.date, draft.date) <= 1,
-        )
-      : undefined
+  // Si ya hay uno igual registrado (a mano, u otro SMS de ingreso), queda "por revisar": no se suma dos veces
+  let pool = opts.manual
+  const from = new Date(Date.parse(draft.date) - 86_400_000).toISOString().slice(0, 10)
+  const to = new Date(Date.parse(draft.date) + 86_400_000).toISOString().slice(0, 10)
+  const live = !opts.manual && amount > 0 && !doc.pending
+  if (live) {
+    // SMS en vivo: los registrados de ±1 día
+    pool = { txs: twinCandidates(await store.getDocs(userId, 'transaction', from), from).filter((m) => m.date <= to), used: new Set() }
+  }
+  const twin = pool && amount > 0 ? findTwin(pool, id, draft.type, amount, draft.date) : undefined
+  // Reserva (sin await entre buscar y reservar: dos SMS del mismo bloque procesados en paralelo no se cruzan)
+  const mine: ManualTx = { id, type: draft.type, amount, date: draft.date, sms: true }
   if (twin) {
     pool!.used.add(twin.id)
     doc.pending = true
     doc.dupOf = twin.id
+  } else if (pool && amount > 0 && !doc.pending) pool.txs.push(mine)
+  const release = () => {
+    if (twin) pool!.used.delete(twin.id)
+    else if (pool) pool.txs = pool.txs.filter((m) => m !== mine)
   }
 
-  let created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
-  // En bloque: si el usuario había deshecho una carga con este SMS, vuelve a entrar
-  if (!created && opts.since && store.reviveUndone) created = await store.reviveUndone(userId, 'transaction', id, doc)
+  let created: boolean
+  try {
+    created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
+    // En bloque: si el usuario había deshecho una carga con este SMS, vuelve a entrar
+    if (!created && opts.since && store.reviveUndone) created = await store.reviveUndone(userId, 'transaction', id, doc)
+  } catch (e) {
+    release()
+    throw e
+  }
   if (!created) {
-    if (twin) pool!.used.delete(twin.id)
+    release()
     return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
   }
   const what = draft.type === 'gasto' ? 'Gasto' : 'Ingreso'
-  if (twin) return res(201, 'pending', `🔁 ¿Repetido? ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}: ya anotaste uno igual a mano`, id)
+  // Dos SMS del mismo ingreso que llegan casi a la vez (p. ej. "transferencia a tu nombre" + "nómina"): ninguno vio
+  // al otro antes de guardarse. Se vuelve a mirar un momento después y el de id mayor queda "por revisar".
+  if (live && !twin && draft.type === 'ingreso' && store.replaceDoc) {
+    const wait = store.recheckDelayMs ?? 1500
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+    const rival = findTwin(
+      { txs: twinCandidates(await store.getDocs(userId, 'transaction', from), from).filter((m) => m.date <= to && m.sms && m.id < id), used: new Set() },
+      id,
+      draft.type,
+      amount,
+      draft.date,
+    )
+    if (rival && (await store.replaceDoc(userId, 'transaction', id, { ...doc, pending: true, dupOf: rival.id }))) {
+      return res(201, 'pending', `🔁 ¿Repetido? ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}: ya llegó otro SMS igual`, id)
+    }
+  }
+  if (twin) {
+    const already = twin.sms ? 'ya llegó otro SMS igual' : 'ya anotaste uno igual a mano'
+    return res(201, 'pending', `🔁 ¿Repetido? ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}: ${already}`, id)
+  }
   if (noRate && !pending) {
     return res(201, 'pending', `📩 Por revisar: ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}. No supimos la tasa ${draft.currency}→${accCur}: escribe el monto en Racha`, id)
   }
@@ -517,19 +595,7 @@ export async function ingestBatch(
   // Lo que ya está registrado desde un día antes del periodo (un SMS del día 25 puede chocar con uno del 24):
   // anotado a mano o llegado por otro SMS (p. ej. el salario registrado como transferencia a tu nombre)
   const before = new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10)
-  const manual = (await store.getDocs(ctx.userId, 'transaction', before))
-    .filter(
-      (t) =>
-        !t.undone &&
-        !t.pending &&
-        !t.checkpoint &&
-        (t.type === 'gasto' || t.type === 'ingreso') &&
-        typeof t.amount === 'number' &&
-        typeof t.date === 'string' &&
-        t.date >= before,
-    )
-    .map((t) => ({ id: String(t.id), type: String(t.type), amount: t.amount as number, date: t.date as string }))
-  const pool = { txs: manual, used: new Set<string>() }
+  const pool = { txs: twinCandidates(await store.getDocs(ctx.userId, 'transaction', before), before), used: new Set<string>() }
 
   let aiLeft = MAX_BATCH_AI
   const cappedAi: SmsAi | undefined = ai && ((text, c) => (aiLeft-- > 0 ? ai(text, c) : Promise.reject(new Error('límite de IA'))))

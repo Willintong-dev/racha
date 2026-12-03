@@ -258,7 +258,7 @@ function BalanceCarousel({
 
 function TodayRing({ spent, limit, rolling }: { spent: number; limit: number; rolling: boolean }) {
   const pct = limit > 0 ? spent / limit : spent > 0 ? 2 : 0
-  const color = pct < 0.7 ? '#34d399' : pct <= 1 ? '#fbbf24' : '#f87171'
+  const color = limit <= 0 ? '#fbbf24' : pct < 0.7 ? '#34d399' : pct <= 1 ? '#fbbf24' : '#f87171'
   const left = limit - spent
   return (
     <div className="mt-4 flex items-center gap-5 rounded-3xl bg-card p-4">
@@ -271,11 +271,11 @@ function TodayRing({ spent, limit, rolling }: { spent: number; limit: number; ro
           {money(spent)} <span className="text-base text-muted">de {money(limit)}</span>
         </p>
         <p className="mt-1 text-sm font-bold" style={{ color }}>
-          {left >= 0 ? `Te quedan ${money(left)}` : `Te pasaste ${money(-left)}`}
+          {limit <= 0 && spent <= 0 ? 'Hoy no te queda nada libre' : left >= 0 ? `Hoy te quedan ${money(left)}` : `Hoy te pasaste por ${money(-left)}`}
         </p>
         {rolling && (
           <p className="mt-0.5 text-xs text-muted">
-            {limit > 0 ? 'Se ajusta cada día: lo que no gastas se suma a los próximos días' : 'Ya usaste lo libre de este periodo'}
+            {limit > 0 ? 'Se ajusta cada día: lo que no gastas se suma a los próximos días' : 'Ya usaste lo libre hasta tu próximo pago'}
           </p>
         )}
       </div>

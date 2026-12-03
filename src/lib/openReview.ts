@@ -19,6 +19,12 @@ export function takeOpenReview() {
   return w
 }
 
+/** Abre la revisión de SMS (la hoja de CloseDayCard, en Inicio) desde otro lugar de la app */
+export function openReview() {
+  wanted = true
+  window.dispatchEvent(new Event(EVENT))
+}
+
 export function onOpenReview(fn: () => void) {
   const h = () => {
     wanted = false

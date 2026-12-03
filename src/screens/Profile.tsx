@@ -7,10 +7,11 @@ import { useAuth } from '../lib/auth'
 import { db, type CustomCategory, type MonthlyItem, type Profile as ProfileT } from '../lib/db'
 import { DEBT_PRESETS, FIXED_PRESETS } from '../lib/catalog'
 import { VISIBLE_ACHIEVEMENTS, FREEZE_MAX, freezesOf, isUnlocked, WARDROBE } from '../lib/game'
-import { monthlyDebtTotal, savingsBalance, suggestedDailyLimit, sumItems } from '../lib/finance'
-import { currencyInfo, currencySymbol, formatTyping, money, parseAmount, todayStr } from '../lib/format'
+import { monthlyDebtTotal, payPeriod, savingsBalance, suggestedDailyLimit, sumItems } from '../lib/finance'
+import { currencyInfo, currencySymbol, formatTyping, money, parseAmount, parseDate, todayStr } from '../lib/format'
 import { celebrate } from '../lib/celebrate'
-import { changeMainCurrency, saveCustomCategory, setRate } from '../lib/actions'
+import { changeMainCurrency, saveCustomCategory, setPayday, setRate } from '../lib/actions'
+import { PaydayPicker } from '../components/PaydayPicker'
 import { Avatar, BigButton, Chip, NumPad, Page, Sheet, XpBar } from '../components/ui'
 import { RateInput, useRateSuggestion } from '../components/currency'
 import { rateLabel } from '../lib/fx'
@@ -25,6 +26,7 @@ export function Profile() {
   const navigate = useNavigate()
   const [limitOpen, setLimitOpen] = useState(false)
   const [incomeOpen, setIncomeOpen] = useState(false)
+  const [paydayOpen, setPaydayOpen] = useState(false)
   const [itemsOpen, setItemsOpen] = useState<'debts' | 'fixed' | null>(null)
   /** Tras editar deudas o gastos fijos, ofrecemos actualizar el límite (nunca lo cambiamos solos) */
   const [offerLimit, setOfferLimit] = useState(false)
@@ -186,6 +188,7 @@ export function Profile() {
       <h2 className="mt-8 mb-2 text-lg font-extrabold">Ajustes</h2>
       <div className="overflow-hidden rounded-3xl bg-card">
         <Row label="💼 Ingreso mensual" value={profile.monthlyIncome ? money(profile.monthlyIncome) : 'Sin definir'} onClick={() => setIncomeOpen(true)} />
+        <Row label="📅 Día de pago" value={profile.payday ? `El ${profile.payday} de cada mes` : 'Sin definir'} onClick={() => setPaydayOpen(true)} />
         <Row label="🐷 Ahorro" value={`${profile.savingsPct ?? 0}% · ${money(savingsBalance(profile.savings))} ahorrado`} onClick={() => navigate('/ahorro')} />
         <Row
           label="Límite diario"
@@ -316,6 +319,10 @@ export function Profile() {
             }}
           />
         )}
+      </Sheet>
+
+      <Sheet open={paydayOpen} onClose={() => setPaydayOpen(false)} title="Día de pago">
+        {paydayOpen && <PaydayEditor onDone={() => setPaydayOpen(false)} />}
       </Sheet>
 
       <Sheet open={limitOpen} onClose={() => setLimitOpen(false)} title="Límite diario">
@@ -474,6 +481,35 @@ function IncomeEditor({ onDone }: { onDone: () => void }) {
         onClick={async () => {
           await db.profiles.update(userId, { monthlyIncome: parseAmount(value), savingsPct })
           celebrate.emit({ kind: 'info', text: `Ingreso: ${money(parseAmount(value))}/mes` })
+          onDone()
+        }}
+      >
+        Guardar
+      </BigButton>
+    </div>
+  )
+}
+
+function PaydayEditor({ onDone }: { onDone: () => void }) {
+  const { profile, userId } = useData()
+  const [day, setDay] = useState(profile.payday)
+  const preview = day ? payPeriod(day) : undefined
+  const fmt = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '')
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted">El día que te llega el sueldo. “Este sueldo”, tu límite diario y Movimientos van de un día de pago al siguiente.</p>
+      <PaydayPicker value={day} onChange={setDay} />
+      {preview && (
+        <p className="text-center text-sm font-bold">
+          Este sueldo: {fmt(preview.start)} – {fmt(preview.end)}
+        </p>
+      )}
+      <BigButton
+        disabled={!day || day === profile.payday}
+        onClick={async () => {
+          if (!day) return
+          await setPayday(userId, day)
+          celebrate.emit({ kind: 'info', text: `Día de pago: el ${day}` })
           onDone()
         }}
       >

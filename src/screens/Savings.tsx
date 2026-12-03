@@ -1,7 +1,5 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { useNavigate } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
 import { useData } from '../lib/data'
 import { withdrawSaving } from '../lib/actions'
 import { celebrate } from '../lib/celebrate'
@@ -16,7 +14,6 @@ import { periodLabel, SavingsChooser, useCurrentPeriod } from '../components/Sav
  */
 export function Savings() {
   const { profile } = useData()
-  const navigate = useNavigate()
   const period = useCurrentPeriod()
   const [changing, setChanging] = useState(false)
   const [useOpen, setUseOpen] = useState(false)
@@ -27,9 +24,6 @@ export function Savings() {
 
   return (
     <Page>
-      <button type="button" onClick={() => navigate(-1)} className="-ml-2 p-2 text-muted" aria-label="Volver">
-        <ArrowLeft />
-      </button>
       <h1 className="text-2xl font-black">Ahorro</h1>
 
       <div className="mt-4 rounded-3xl border border-good/30 bg-gradient-to-br from-good/20 to-good/5 p-5 text-center">

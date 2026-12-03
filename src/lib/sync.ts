@@ -160,6 +160,8 @@ async function forceFullPull(db: RachaDB, userId: string) {
     await db.meta.put({ key: K.pulledOnce(userId), value: Date.now() })
     await db.meta.delete(K.pulled(userId))
   }
+  // Una bajada a medias seguiría desde su cursor: también se descarta para empezar desde el principio
+  await db.meta.delete(K.pullCursor(userId))
 }
 
 /** Punto de control de una bajada a medias */
@@ -222,12 +224,23 @@ export async function pushOutbox(db: RachaDB, remote: Remote, userId: string) {
   const latest = new Map<string, OutboxEntry>()
   for (const e of entries) latest.set(docKey(e.kind, e.id), e)
   const rows: DocRow[] = []
+  let lostLocal = false
   for (const e of latest.values()) {
-    const row = e.deleted ? undefined : ((await db.table(TABLE_OF[e.kind]).get(e.id)) as Record<string, unknown> | undefined)
-    if (row && row.userId !== userId) continue
-    rows.push(row ? { kind: e.kind, id: e.id, data: row, deleted: false } : { kind: e.kind, id: e.id, data: {}, deleted: true })
+    if (e.deleted) {
+      rows.push({ kind: e.kind, id: e.id, data: {}, deleted: true })
+      continue
+    }
+    const row = (await db.table(TABLE_OF[e.kind]).get(e.id)) as Record<string, unknown> | undefined
+    // Un cambio (no un borrado) cuya fila ya no está o es de otra cuenta (mismo id de SMS en dos cuentas del
+    // mismo iPhone): NUNCA se sube como borrado. Se descarta y la próxima bajada completa trae la copia de la nube.
+    if (!row || row.userId !== userId) {
+      lostLocal = true
+      continue
+    }
+    rows.push({ kind: e.kind, id: e.id, data: row, deleted: false })
   }
   if (rows.length) await remote.push(userId, rows)
+  if (lostLocal) await forceFullPull(db, userId)
   // Lo que acabamos de subir del perfil es ahora lo que hay en la nube: la base de la próxima mezcla
   const prof = rows.find((r) => r.kind === 'profile' && !r.deleted)
   if (prof) await db.meta.put({ key: K.profileBase(userId), value: prof.data })
@@ -311,6 +324,8 @@ export async function pullRemote(db: RachaDB, remote: Remote, userId: string, op
     if (full && (!tail || typeof tail.updated_at !== 'string' || sameCursor(next, after))) throw new Error('La nube devolvió una página que no avanza')
 
     await db.transaction('rw', [...syncTables(db), db.outbox, db.meta], async (tx) => {
+      // Cambiaste de cuenta mientras esta bajada seguía: no escribir nada más de la cuenta anterior
+      if (db.syncUserId && db.syncUserId !== userId) throw new Error('Cambió la cuenta durante la sincronización')
       markRemote(tx.idbtrans)
       // Un cambio local que aún no se sube es más nuevo que lo del servidor: se respeta y se subirá después
       const pendingEntries = await db.outbox.where('userId').equals(userId).toArray()
@@ -403,7 +418,38 @@ export async function pullRemote(db: RachaDB, remote: Remote, userId: string, op
 }
 
 /** Una vuelta completa: encolar lo viejo (una vez), subir, bajar. */
+/**
+ * Un solo usuario de la nube guardado por dispositivo. Borra de este dispositivo los datos de las OTRAS cuentas
+ * de la nube que ya están subidos (cola vacía): siguen en la nube y se bajan completos si esa cuenta vuelve a
+ * entrar. Así dos cuentas en el mismo iPhone no se pisan (los SMS tienen el mismo id en ambas).
+ * No toca los usuarios locales (sin nube) ni a nadie con cambios sin subir.
+ */
+export async function evictOtherUsers(db: RachaDB, userId: string): Promise<string[]> {
+  const local = new Set((await db.localUsers.toArray()).map((u) => u.id))
+  const owners = new Set<string>()
+  for (const t of syncTables(db)) {
+    for (const k of (await t.orderBy('userId').uniqueKeys()) as string[]) owners.add(k)
+  }
+  const evicted: string[] = []
+  for (const u of owners) {
+    if (u === userId || local.has(u)) continue
+    const done = await db.transaction('rw', [...syncTables(db), db.outbox, db.meta], async (tx) => {
+      // Solo cuentas que ya sincronizaron aquí (todo lo suyo se encoló alguna vez) y sin nada pendiente de subir:
+      // así nunca se borra algo que no esté en la nube
+      if (!(await getMeta(db, K.seeded(u)))) return false
+      if ((await db.outbox.where('userId').equals(u).count()) > 0) return false
+      markRemote(tx.idbtrans)
+      for (const t of syncTables(db)) await t.where('userId').equals(u).delete()
+      await db.meta.bulkDelete([K.pulled(u), K.pulledOnce(u), K.pullCursor(u), K.seeded(u), K.profileBase(u), K.ownerFix(u), K.lastSync(u)])
+      return true
+    })
+    if (done) evicted.push(u)
+  }
+  return evicted
+}
+
 export async function syncOnce(db: RachaDB, remote: Remote, userId: string, opts: PullOpts = {}) {
+  await evictOtherUsers(db, userId)
   await seedOutbox(db, userId)
   // Si este dispositivo nunca terminó una bajada, primero BAJAMOS y luego subimos: así lo que hay en la
   // nube (p. ej. el perfil real) se ve antes de subir nada creado aquí a ciegas (ver la excepción en pullRemote).
@@ -494,6 +540,18 @@ export class SyncEngine {
       }
     })
     return this.running
+  }
+
+  /**
+   * Sube YA todo lo pendiente y espera a que el servidor lo tenga (p. ej. antes de pedirle algo al servidor que
+   * depende de un cambio recién hecho aquí, como "Deshacer la última carga" + "Cargar SMS"). true = la cola quedó vacía.
+   */
+  async flush(): Promise<boolean> {
+    for (let i = 0; i < 3 && !this.stopped; i++) {
+      await this.syncNow()
+      if ((await this.db.outbox.where('userId').equals(this.userId).count()) === 0) return true
+    }
+    return false
   }
 
   /** ¿Hay una sincronización corriendo ahora? */

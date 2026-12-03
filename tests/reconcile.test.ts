@@ -62,6 +62,15 @@ const CUR = acc('cur')
   // Lo que venía de antes del periodo, para "Este mes"
   const carried = carriedOver({ accounts: [CUR], txs: [...txs, adj], checkpoints: [own], balances: computeBalances([CUR], [...txs, adj]), main: 'QAR', periodStart: '2026-11-25' })
   ok(carried.length === 1 && near(carried[0].before, 158.92) && near(carried[0].total, 1648.92) && carried[0].where === 'En tu banco', `"Este mes": 158.92 venían de antes (${JSON.stringify(carried)})`)
+  // Un ajuste negativo del periodo ya se resta en "Te queda": no baja lo "de antes"
+  const negAdj = tx('ajuste', -20, '2026-11-30', { id: 'adj_neg', createdAt: 10000 })
+  const all2 = [...txs, adj, negAdj]
+  const carried2 = carriedOver({ accounts: [CUR], txs: all2, checkpoints: [own], balances: computeBalances([CUR], all2), main: 'QAR', periodStart: '2026-11-25' })
+  ok(carried2.length === 1 && near(carried2[0].before, 138.92), `ajustes del periodo se netean: +158.92 − 20 = 138.92 de antes (${carried2[0]?.before})`)
+  const negOld = tx('ajuste', -20, '2026-11-20', { id: 'adj_negold', createdAt: 10001 })
+  const all3 = [...txs, adj, negOld]
+  const carried3 = carriedOver({ accounts: [CUR], txs: all3, checkpoints: [own], balances: computeBalances([CUR], all3), main: 'QAR', periodStart: '2026-11-25' })
+  ok(carried3.length === 1 && near(carried3[0].before, 138.92), `uno de antes del periodo sí (${carried3[0]?.before})`)
 }
 
 // --- Ahorro y corriente en la misma cuenta de Racha: se suman ---

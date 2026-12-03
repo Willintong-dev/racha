@@ -4,12 +4,17 @@ import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { useData } from '../lib/data'
 import type { Transaction, TxType } from '../lib/db'
 import { categoryOf } from '../lib/catalog'
-import { dayLabel, money, monthLabel, todayStr, uid } from '../lib/format'
+import { addDays, dayLabel, money, monthLabel, parseDate, todayStr, uid } from '../lib/format'
+import { payPeriod } from '../lib/finance'
+
+/** "2026-11-25" → "25 nov" */
+const shortDay = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '')
 import { deleteTransaction, restoreTransaction, saveTransaction } from '../lib/actions'
 import { celebrate } from '../lib/celebrate'
 import { Chip, Empty, Page } from '../components/ui'
 import { TxRow } from '../components/TxRow'
 import { useQuickAdd } from '../components/QuickAdd'
+import { FEATURES } from '../lib/features'
 
 type TypeFilter = 'todos' | 'gasto' | 'ingreso' | 'transferencia' | 'pago_deuda'
 type DonutKind = 'todo' | 'gasto' | 'ingreso'
@@ -28,10 +33,12 @@ export function Movements() {
   /** Categoría ya resuelta de un movimiento (ids borrados o desconocidos → "Otros") */
   const catOf = (t: Transaction) => categoryOf(t.categoryId, custom, t.type === 'ingreso' ? 'ingreso' : 'gasto')
   const quickAdd = useQuickAdd()
-  const [month, setMonth] = useState(() => {
-    const d = new Date()
-    return new Date(d.getFullYear(), d.getMonth(), 1)
-  })
+  // Qué rango se ve: el periodo de sueldo (de día de pago a día de pago, como Inicio) o el mes calendario.
+  // `anchor` es cualquier día dentro del rango.
+  const hasPayday = !!profile.payday && profile.payday !== 1
+  const [byMonth, setByMonth] = useState(false)
+  const [anchor, setAnchor] = useState(todayStr)
+  const range = useMemo(() => payPeriod(byMonth || !hasPayday ? undefined : profile.payday, anchor), [byMonth, hasPayday, profile.payday, anchor])
   const [type, setType] = useState<TypeFilter>('todos')
   const [cat, setCat] = useState<string | undefined>()
   /** Qué muestra la dona: gastos o ingresos por categoría */
@@ -41,8 +48,12 @@ export function Movements() {
   const [undo, setUndo] = useState<Transaction | null>(null)
   const undoTimer = useRef<number | undefined>(undefined)
 
-  const monthKey = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`
-  const monthTxs = useMemo(() => txs.filter((t) => t.date.startsWith(monthKey)), [txs, monthKey])
+  const monthKey = `${range.start}_${range.end}`
+  const monthTxs = useMemo(() => txs.filter((t) => t.date >= range.start && t.date <= range.end), [txs, range])
+  const rangeLabel =
+    byMonth || !hasPayday
+      ? monthLabel(parseDate(range.start))
+      : `${shortDay(range.start)} – ${shortDay(range.end)}${range.end.slice(0, 4) !== todayStr().slice(0, 4) ? ` ${range.end.slice(0, 4)}` : ''}`
 
   const summary = useMemo(() => {
     let inc = 0
@@ -116,9 +127,9 @@ export function Movements() {
   }, [filtered])
 
   const shiftMonth = (n: number) => {
-    const d = new Date(month.getFullYear(), month.getMonth() + n, 1)
-    if (d > new Date()) return
-    setMonth(d)
+    const next = n < 0 ? addDays(range.start, -1) : addDays(range.end, 1)
+    if (next > todayStr()) return
+    setAnchor(next)
   }
 
   const remove = async (tx: Transaction) => {
@@ -153,18 +164,47 @@ export function Movements() {
         className="mt-4 cursor-grab touch-pan-y rounded-3xl bg-card p-4 select-none"
       >
         <div className="flex items-center justify-between">
-          <button type="button" onClick={() => shiftMonth(-1)} className="p-1 text-muted" aria-label="Mes anterior">
+          <button type="button" onClick={() => shiftMonth(-1)} className="p-2.5 text-muted" aria-label={byMonth || !hasPayday ? 'Mes anterior' : 'Sueldo anterior'}>
             <ChevronLeft />
           </button>
           <AnimatePresence mode="wait">
-            <motion.p key={monthKey} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="font-extrabold">
-              {monthLabel(month)}
+            <motion.p key={monthKey} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="text-center font-extrabold">
+              {rangeLabel}
             </motion.p>
           </AnimatePresence>
-          <button type="button" onClick={() => shiftMonth(1)} className="p-1 text-muted" aria-label="Mes siguiente">
+          <button
+            type="button"
+            onClick={() => shiftMonth(1)}
+            disabled={range.end >= todayStr()}
+            className="p-2.5 text-muted disabled:opacity-25"
+            aria-label={byMonth || !hasPayday ? 'Mes siguiente' : 'Sueldo siguiente'}>
             <ChevronRight />
           </button>
         </div>
+        {hasPayday && (
+          <div className="mt-1 flex justify-center gap-1 text-[11px] font-bold" onPointerDown={(e) => e.stopPropagation()}>
+            {(
+              [
+                [false, `Por sueldo (día ${profile.payday})`],
+                [true, 'Por mes'],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setByMonth(m)
+                  setAnchor(todayStr())
+                }}
+                aria-pressed={byMonth === m}
+                className={`min-h-9 rounded-full px-3 py-1.5 ${byMonth === m ? 'bg-white/10 text-ink' : 'text-muted'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Vista de la dona: todo el mes o el detalle por categoría */}
         <div className="mt-3 grid grid-cols-3 gap-1 rounded-2xl bg-card2 p-1" onPointerDown={(e) => e.stopPropagation()}>
@@ -201,7 +241,7 @@ export function Movements() {
               <Donut
                 segments={segments}
                 total={donutTotal}
-                centerLabel={donutKind === 'todo' ? 'BALANCE' : donutKind === 'gasto' ? 'GASTOS' : 'INGRESOS'}
+                centerLabel={donutKind === 'todo' ? 'ENTRÓ − SALIÓ' : donutKind === 'gasto' ? 'GASTOS' : 'INGRESOS'}
                 centerValue={
                   donutKind === 'todo' ? (
                     <span className={balance >= 0 ? 'text-good' : 'text-bad'}>{money(balance, { sign: true })}</span>
@@ -217,15 +257,18 @@ export function Movements() {
           <div className="flex flex-1 flex-col gap-1 text-sm">
             <Stat label="Ingresos" value={summary.inc} color="text-good" active={donutKind === 'ingreso'} onClick={() => showKind('ingreso')} />
             <Stat label="Gastos" value={summary.exp} color="text-bad" active={donutKind === 'gasto'} onClick={() => showKind('gasto')} />
-            <Stat
-              label="Pagos de deuda"
-              value={summary.debt}
-              color="text-warn"
-              active={type === 'pago_deuda'}
-              onClick={() => onSegment('k:pago_deuda')}
-            />
+            {(FEATURES.debts || summary.debt > 0) && (
+              <Stat
+                label="Pagos de deuda"
+                value={summary.debt}
+                color="text-warn"
+                active={type === 'pago_deuda'}
+                onClick={() => onSegment('k:pago_deuda')}
+              />
+            )}
           </div>
         </div>
+        {donutKind === 'todo' && <p className="mt-2 text-center text-xs text-muted">No resta tu ahorro. Lo que te queda está en Inicio.</p>}
 
         {/* Leyenda: cada categoría con su % — tocar filtra la lista */}
         {segments.length > 0 && (
@@ -259,6 +302,7 @@ export function Movements() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Buscar por nota, categoría o monto"
+          aria-label="Buscar movimientos"
           className="w-full rounded-2xl border border-line bg-card py-3 pr-4 pl-10 font-semibold"
         />
       </div>
@@ -271,7 +315,9 @@ export function Movements() {
             ['transferencia', 'Transferencias'],
             ['pago_deuda', 'Pagos de deuda'],
           ] as const
-        ).map(([id, label]) => (
+        )
+          .filter(([id]) => id !== 'pago_deuda' || FEATURES.debts || summary.debt > 0)
+          .map(([id, label]) => (
           <Chip key={id} active={type === id} onClick={() => setType(id)}>
             {label}
           </Chip>
@@ -295,7 +341,7 @@ export function Movements() {
 
       {/* Lista agrupada por día */}
       {groups.length === 0 ? (
-        <Empty emoji="🔎" title="Nada por aquí" text={monthTxs.length ? 'Prueba quitando algún filtro.' : 'No hay movimientos este mes.'} />
+        <Empty emoji="🔎" title="Nada por aquí" text={monthTxs.length ? 'Prueba quitando algún filtro.' : 'No hay movimientos en estas fechas.'} />
       ) : (
         <>
           <p className="mt-4 text-center text-xs text-muted">← desliza para borrar · desliza para duplicar →</p>

@@ -594,6 +594,51 @@ async function main() {
     ok((await A.profiles.get(U))!.xp === 300 && J((await A.profiles.get(U))!.frozenDays) === J(['2026-11-02']), 'A recibe la mezcla')
   }
 
+  // --- Dos cuentas en el mismo dispositivo con el mismo id de movimiento (SMS cargado en las dos) ------
+  {
+    const s = new Store()
+    const R = 'real'
+    const P = 'prueba'
+    s.write(R, [{ kind: 'profile', id: R, deleted: false, data: prof(R, 'Real') as unknown as Record<string, unknown> }])
+    s.write(R, [txDoc('sms_x', 100), txDoc('sms_y', 5), txDoc('solo_real', 7)])
+    s.write(P, [{ kind: 'profile', id: P, deleted: false, data: prof(P, 'Prueba') as unknown as Record<string, unknown> }])
+    s.write(P, [txDoc('sms_x', 100)])
+    const d = new RachaDB('dev-two-accounts')
+    const mine = async (u: string) => (await d.transactions.where('userId').equals(u).primaryKeys()).sort().join(',')
+
+    d.syncUserId = R
+    await pullRemote(d, new FakeRemote(s), R)
+    ok((await mine(R)) === 'sms_x,sms_y,solo_real', `cuenta real bajada: 3 movimientos (${await mine(R)})`)
+
+    d.syncUserId = P
+    await pullRemote(d, new FakeRemote(s), P)
+    ok((await mine(P)) === 'sms_x' && (await mine(R)) === 'sms_y,solo_real', 'al bajar Prueba, su sms_x reemplaza la copia local de la real')
+    ok(!(await d.meta.get(`pulled:${R}`)) && !!(await d.meta.get(`pulledOnce:${R}`)), 'la cuenta real queda marcada para bajada completa (sin volverse "dispositivo nuevo")')
+
+    // Prueba borra un movimiento que la real también tiene: no se borra la copia de la real
+    s.write(P, [txDoc('sms_y', 5)])
+    await pullRemote(d, new FakeRemote(s), P)
+    s.write(P, [{ kind: 'transaction', id: 'sms_y', deleted: true, data: {} }])
+    await pullRemote(d, new FakeRemote(s), P)
+    ok(!(await d.transactions.get('sms_y')) || (await d.transactions.get('sms_y'))!.userId !== P, 'el borrado de Prueba no deja su copia')
+
+    d.syncUserId = R
+    const back = await pullRemote(d, new FakeRemote(s), R)
+    ok((await mine(R)) === 'sms_x,sms_y,solo_real' && back.applied >= 2, `al volver a la real, la bajada completa recupera sus movimientos (${await mine(R)})`)
+    ok(!(await d.meta.get(`pulled:${P}`)), 'y ahora es Prueba la que queda marcada para bajada completa')
+    const again = await pullRemote(d, new FakeRemote(s), R)
+    ok(again.applied === 0 && !!(await d.meta.get(`pulled:${R}`)), 'después vuelve a ser incremental')
+
+    // Reparación de un dispositivo que ya quedó mal (antes del arreglo): sin marca ownerFix → una bajada completa
+    const d2 = new RachaDB('dev-already-broken')
+    d2.syncUserId = R
+    await pullRemote(d2, new FakeRemote(s), R)
+    await d2.transactions.update('sms_x', { userId: P })
+    await d2.meta.delete(`ownerFix1:${R}`)
+    await pullRemote(d2, new FakeRemote(s), R)
+    ok((await d2.transactions.get('sms_x'))?.userId === R, 'un dispositivo ya pisado se repara solo en la siguiente sincronización')
+  }
+
   if (failures) {
     console.log(`${failures} FALLARON`)
     process.exit(1)

@@ -145,6 +145,21 @@ const K = {
    * Es la base de la mezcla de tres vías del perfil (merge.ts).
    */
   profileBase: (u: string) => `profileBase:${u}`,
+  /** Ya se hizo la bajada completa de reparación de "dos cuentas en el mismo dispositivo" (ver forceFullPull) */
+  ownerFix: (u: string) => `ownerFix1:${u}`,
+}
+
+/**
+ * La próxima bajada de este usuario será completa (desde el principio), sin tratarlo como un dispositivo nuevo.
+ * Hace falta porque la base local guarda cada documento solo por su id, y los movimientos de SMS tienen un id
+ * sacado del texto del SMS: el mismo SMS cargado en dos cuentas del mismo iPhone tiene el mismo id. Al bajar una
+ * cuenta, su copia reemplaza la de la otra; una bajada incremental de la otra ya no la traería de vuelta.
+ */
+async function forceFullPull(db: RachaDB, userId: string) {
+  if (await getMeta(db, K.pulled(userId))) {
+    await db.meta.put({ key: K.pulledOnce(userId), value: Date.now() })
+    await db.meta.delete(K.pulled(userId))
+  }
 }
 
 /** Punto de control de una bajada a medias */
@@ -253,6 +268,11 @@ const sameCursor = (a: PullCursor | null, b: PullCursor | null) => !!a && !!b &&
  * control en UNA transacción: si la bajada se corta, la próxima sigue desde la última página aplicada.
  */
 export async function pullRemote(db: RachaDB, remote: Remote, userId: string, opts: PullOpts = {}): Promise<PullResult> {
+  // Reparación (una vez por usuario): dispositivos donde otra cuenta ya pisó documentos de esta (ver forceFullPull)
+  if (!(await getMeta(db, K.ownerFix(userId)))) {
+    await forceFullPull(db, userId)
+    await db.meta.put({ key: K.ownerFix(userId), value: Date.now() })
+  }
   const last = await getMeta<string>(db, K.pulled(userId))
   const completedBefore = await hasCompletedPull(db, userId)
   const seededAt = await getMeta<number>(db, K.seeded(userId))
@@ -345,8 +365,11 @@ export async function pullRemote(db: RachaDB, remote: Remote, userId: string, op
         }
         const table = db.table(TABLE_OF[d.kind])
         const local = await table.get(d.id)
+        // Mismo id pero de otra cuenta de este dispositivo (SMS cargado en las dos): no es nuestro
+        const foreignOwner = local && (local as { userId?: string }).userId !== userId ? (local as { userId?: string }).userId : undefined
         if (d.deleted) {
-          if (local) {
+          // Que esta cuenta lo borrara no borra la copia de la otra
+          if (local && !foreignOwner) {
             await table.delete(d.id)
             applied++
           }
@@ -355,6 +378,8 @@ export async function pullRemote(db: RachaDB, remote: Remote, userId: string, op
         const data = d.kind === 'profile' ? { ...d.data, userId } : { ...d.data, id: d.id, userId }
         if (d.kind === 'profile') await db.meta.put({ key: K.profileBase(userId), value: data })
         if (local && stable(local) === stable(data)) continue
+        // La copia de la otra cuenta se reemplaza: cuando vuelva a entrar, su bajada será completa y la recupera
+        if (foreignOwner) await forceFullPull(db, foreignOwner)
         await table.put(data)
         applied++
       }

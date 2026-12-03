@@ -6,6 +6,7 @@ import type { Transaction, TxType } from '../lib/db'
 import { categoryOf } from '../lib/catalog'
 import { addDays, dayLabel, money, monthLabel, parseDate, todayStr, uid } from '../lib/format'
 import { payPeriod } from '../lib/finance'
+import { byMerchant, changePct, merchantKey } from '../lib/spending'
 
 /** "2026-11-25" → "25 nov" */
 const shortDay = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'numeric', month: 'short' }).replace('.', '')
@@ -40,7 +41,13 @@ export function Movements() {
   const [anchor, setAnchor] = useState(todayStr)
   const range = useMemo(() => payPeriod(byMonth || !hasPayday ? undefined : profile.payday, anchor), [byMonth, hasPayday, profile.payday, anchor])
   const [type, setType] = useState<TypeFilter>('todos')
-  const [cat, setCat] = useState<string | undefined>()
+  const [cat, setCatRaw] = useState<string | undefined>()
+  /** Comercio elegido dentro de la categoría (clave de merchantKey) */
+  const [merchant, setMerchant] = useState<string | undefined>()
+  const setCat = (id: string | undefined) => {
+    setCatRaw(id)
+    setMerchant(undefined)
+  }
   /** Qué muestra la dona: gastos o ingresos por categoría */
   const [donutKind, setDonutKind] = useState<DonutKind>('todo')
   const [acc, setAcc] = useState<string | undefined>()
@@ -90,6 +97,44 @@ export function Movements() {
     return { inc, exp, debt, foreign, segments: { todo, gasto: toSegments(byCat.gasto), ingreso: toSegments(byCat.ingreso) } }
   }, [monthTxs, toMain, currencyOf, main, custom])
 
+  // Periodo anterior (mismo tipo de rango), para comparar gastos por categoría
+  const prev = useMemo(() => {
+    const r = payPeriod(byMonth || !hasPayday ? undefined : profile.payday, addDays(range.start, -1))
+    // Periodo en curso: se compara con el anterior hasta el mismo día (día 10 contra día 10), no con el anterior completo
+    const today = todayStr()
+    const partial = today < range.end
+    let end = r.end
+    if (partial) {
+      const elapsed = Math.round((parseDate(today).getTime() - parseDate(range.start).getTime()) / 864e5)
+      const cut = addDays(r.start, elapsed)
+      if (cut < end) end = cut
+    }
+    const byCat = new Map<string, number>()
+    let exp = 0
+    for (const t of txs) {
+      if (t.type !== 'gasto' || t.date < r.start || t.date > end) continue
+      const v = toMain(t.amount, t.accountId)
+      exp += v
+      const id = catOf(t).id
+      byCat.set(id, (byCat.get(id) ?? 0) + v)
+    }
+    return { exp, byCat, partial }
+  }, [txs, range, byMonth, hasPayday, profile.payday, toMain, custom])
+  const expChange = changePct(summary.exp, prev.exp)
+
+  // Comercios de la categoría elegida (respeta tipo y cuenta, no la búsqueda)
+  const catTxs = useMemo(
+    () =>
+      cat
+        ? monthTxs.filter(
+            (t) => (t.type === 'gasto' || t.type === 'ingreso') && catOf(t).id === cat && (!acc || t.accountId === acc) && (type === 'todos' || t.type === type),
+          )
+        : [],
+    [monthTxs, cat, acc, type, custom],
+  )
+  const merchants = useMemo(() => byMerchant(catTxs, (t) => toMain(t.amount, t.accountId)), [catTxs, toMain])
+  const catIsIncome = catTxs.length > 0 && catTxs.every((t) => t.type === 'ingreso')
+
   const segments = summary.segments[donutKind]
   const donutTotal = segments.reduce((s, x) => s + x.value, 0)
   const balance = summary.inc - summary.exp - summary.debt
@@ -112,13 +157,17 @@ export function Movements() {
       if (type !== 'todos' && t.type !== (type as TxType)) return false
       if (cat && ((t.type !== 'gasto' && t.type !== 'ingreso') || catOf(t).id !== cat)) return false
       if (acc && t.accountId !== acc && t.toAccountId !== acc) return false
+      if (merchant !== undefined && merchantKey(t.note) !== merchant) return false
       if (ql) {
         const hay = `${t.note ?? ''} ${t.categoryId ? catOf(t).name : ''} ${t.amount}`.toLowerCase()
         if (!hay.includes(ql)) return false
       }
       return true
     })
-  }, [monthTxs, type, cat, acc, q, custom])
+  }, [monthTxs, type, cat, acc, q, custom, merchant])
+
+  // Al cambiar de periodo, el comercio elegido puede no existir: se suelta
+  useEffect(() => setMerchant(undefined), [monthKey])
 
   const groups = useMemo(() => {
     const m = new Map<string, Transaction[]>()
@@ -270,8 +319,64 @@ export function Movements() {
         </div>
         {donutKind === 'todo' && <p className="mt-2 text-center text-xs text-muted">No resta tu ahorro. Lo que te queda está en Inicio.</p>}
 
+        {/* Gastos: cada categoría con su monto y cómo va frente al periodo anterior — tocar filtra la lista */}
+        {donutKind === 'gasto' && segments.length > 0 && (
+          <div className="mt-3" onPointerDown={(e) => e.stopPropagation()}>
+            {expChange !== undefined && (
+              <p className="mb-2 text-center text-sm">
+                Gastaste{' '}
+                <span className={`font-extrabold ${expChange > 0 ? 'text-bad' : 'text-good'}`}>
+                  {expChange === 0 ? 'lo mismo' : `${Math.abs(expChange)}% ${expChange > 0 ? 'más' : 'menos'}`}
+                </span>{' '}
+                {prev.partial ? 'que a esta altura del' : 'que el'} {byMonth || !hasPayday ? 'mes anterior' : 'sueldo anterior'}
+              </p>
+            )}
+            <div className="flex flex-col gap-1">
+              {segments.map((s) => {
+                const ch = prev.exp > 0 ? changePct(s.value, prev.byCat.get(s.id) ?? 0) : undefined
+                const isNew = prev.exp > 0 && !prev.byCat.get(s.id)
+                return (
+                  <motion.button
+                    key={s.id}
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onSegment(s.id)
+                    }}
+                    aria-pressed={cat === s.id}
+                    className={`flex min-h-11 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm transition-opacity ${
+                      cat === s.id ? 'bg-white/10' : ''
+                    } ${cat && cat !== s.id ? 'opacity-40' : ''}`}
+                  >
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full" style={{ background: s.color + '33' }}>
+                      {s.emoji}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-bold">
+                      {s.name} <span className="font-semibold text-muted">{pct(s.value, donutTotal)}</span>
+                    </span>
+                    <span className="text-right">
+                      <span className="block font-extrabold tabular-nums">{money(s.value)}</span>
+                      {isNew ? (
+                        <span className="block text-[11px] font-bold text-muted">nuevo</span>
+                      ) : ch !== undefined && ch !== 0 ? (
+                        <span className={`block text-[11px] font-bold ${ch > 0 ? 'text-bad' : 'text-good'}`}>
+                          {ch > 0 ? '▲' : '▼'} {Math.abs(ch)}%
+                        </span>
+                      ) : null}
+                    </span>
+                  </motion.button>
+                )
+              })}
+            </div>
+            {prev.exp > 0 && (
+              <p className="mt-1 text-center text-[11px] text-muted">▲▼ frente al periodo anterior{prev.partial ? ' a esta misma altura' : ''}</p>
+            )}
+          </div>
+        )}
+
         {/* Leyenda: cada categoría con su % — tocar filtra la lista */}
-        {segments.length > 0 && (
+        {donutKind !== 'gasto' && segments.length > 0 && (
           <div className="no-scrollbar -mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4">
             {segments.map((s) => (
               <motion.button
@@ -338,6 +443,46 @@ export function Movements() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Dentro de la categoría: dónde se fue la plata, por comercio. Tocar uno deja solo sus pagos. */}
+      {cat && merchants.length > 0 && (
+        <div className="mt-3 rounded-3xl bg-card p-3">
+          <p className="mb-1 px-1 text-xs font-extrabold text-muted">
+            {catIsIncome ? 'DE DÓNDE ENTRÓ' : 'DÓNDE SE FUE'} · {categoryOf(cat, custom).name.toUpperCase()}
+          </p>
+          <div className="flex flex-col">
+            {merchants.slice(0, 8).map((m) => {
+              const total = merchants.reduce((s, x) => s + x.total, 0)
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setMerchant(merchant === m.key ? undefined : m.key)}
+                  aria-pressed={merchant === m.key}
+                  className={`relative flex min-h-11 items-center gap-2 overflow-hidden rounded-xl px-2 py-1.5 text-left text-sm ${merchant === m.key ? 'bg-white/10' : ''} ${
+                    merchant !== undefined && merchant !== m.key ? 'opacity-40' : ''
+                  }`}
+                >
+                  <span
+                    className="absolute inset-y-1 left-0 rounded-xl opacity-15"
+                    style={{ width: `${(m.total / total) * 100}%`, background: categoryOf(cat, custom).color }}
+                  />
+                  <span className="relative min-w-0 flex-1 truncate font-bold">{m.name}</span>
+                  <span className="relative text-xs text-muted">
+                    {m.count} {m.count === 1 ? 'vez' : 'veces'}
+                  </span>
+                  <span className="relative font-extrabold tabular-nums">{money(m.total)}</span>
+                </button>
+              )
+            })}
+            {merchants.length > 8 && (
+              <p className="px-2 pt-1 text-xs text-muted">
+                y {merchants.length - 8} más por {money(merchants.slice(8).reduce((s, x) => s + x.total, 0))}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Lista agrupada por día */}
       {groups.length === 0 ? (

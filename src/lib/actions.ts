@@ -4,6 +4,7 @@ import {
   type AccountType,
   type CustomCategory,
   type Debt,
+  type DebtStrategy,
   type MonthlyItem,
   type Profile,
   type SavingsEntry,
@@ -27,7 +28,7 @@ import {
   spentOn,
   sumItems,
 } from './finance'
-import { money, todayStr, uid } from './format'
+import { money, parseDate, todayStr, uid } from './format'
 import { ACCOUNT_TYPES } from './catalog'
 import { addTemplate, buildTemplate } from '../../supabase/functions/_shared/smsTemplate'
 import { bankCheck, reconcileId, type BankCheck } from './reconcile'
@@ -693,6 +694,29 @@ async function rewardDebtPayment(tx: Transaction, before: Debt, paidBefore: numb
 export async function payDebt(debt: Debt, amount: number, kind: 'cuota' | 'extra') {
   const paid = Math.min(round2(amount), debt.balance)
   if (paid <= 0) return
+  // ¿El banco ya mandó el SMS de este pago (débito de la misma cuenta, mismo monto, ±2 días)? Ese gasto se
+  // convierte en el abono, en vez de anotar otro: si no, el pago se restaría dos veces.
+  const today = todayStr()
+  const sms = (await db.transactions.where('userId').equals(debt.userId).toArray()).find(
+    (t) =>
+      t.source === 'sms' &&
+      t.type === 'gasto' &&
+      !t.pending &&
+      !t.undone &&
+      !t.checkpoint &&
+      t.accountId === debt.payFromAccountId &&
+      Math.abs(t.amount - paid) <= 0.01 &&
+      Math.abs(parseDate(t.date).getTime() - parseDate(today).getTime()) <= 2 * 86_400_000,
+  )
+  if (sms) {
+    const tx: Transaction = { ...sms, type: 'pago_deuda', debtId: debt.id, reviewed: true }
+    delete tx.categoryId
+    delete tx.oneOff
+    // Mismo id: reemplaza al gasto. Como pago nuevo de la deuda (XP y celebración si la liquida)
+    await saveTransaction(tx, true)
+    celebrate.emit({ kind: 'info', text: `Usé el SMS del banco de ${money(sms.amount, { currency: debt.currency })} como este pago ✓` })
+    return
+  }
   await saveTransaction(
     {
       id: uid(),
@@ -882,4 +906,30 @@ export async function setPayday(userId: string, payday: number, today = todayStr
     }
     return { patch, result: true }
   })
+}
+
+// ---------------------------------------------------------------------------
+// Plan de deudas (bola de nieve / avalancha)
+// ---------------------------------------------------------------------------
+
+/** Aplica el plan del simulador. Las decisiones sobre cuotas ya liberadas se conservan. */
+export async function applyDebtPlan(userId: string, strategy: DebtStrategy, extra: number) {
+  await editProfile(userId, (p) => ({
+    patch: { debtPlan: { strategy, extra: round2(Math.max(0, extra)), appliedAt: p.debtPlan?.appliedAt ?? Date.now(), freed: p.debtPlan?.freed } },
+    result: undefined,
+  }))
+}
+
+export async function removeDebtPlan(userId: string) {
+  await db.profiles.update(userId, { debtPlan: undefined })
+}
+
+/**
+ * Qué hacer con la cuota de una deuda que ya liquidaste: 'sigue' = pasa a la siguiente (bola de nieve);
+ * 'bolsillo' = vuelve a ser dinero tuyo.
+ */
+export async function decideFreedDebt(userId: string, debtId: string, choice: 'sigue' | 'bolsillo') {
+  await editProfile(userId, (p) =>
+    p.debtPlan ? { patch: { debtPlan: { ...p.debtPlan, freed: { ...p.debtPlan.freed, [debtId]: choice } } }, result: undefined } : undefined,
+  )
 }

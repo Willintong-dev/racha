@@ -27,6 +27,7 @@ import { SmsCapture } from './screens/SmsCapture'
 import { Savings } from './screens/Savings'
 import { GameEngine } from './components/GameEngine'
 import { StreakLost } from './components/StreakLost'
+import { SnowballPrompt } from './components/SnowballPrompt'
 import { FEATURES } from './lib/features'
 import { DebtsComingSoon } from './screens/ComingSoon'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -57,6 +58,7 @@ function AppLayout() {
         <GameEngine />
         <WidgetSync />
         <StreakLost />
+        {FEATURES.debts && <SnowballPrompt />}
         <OpenReviewFromNotification />
       </QuickAddProvider>
     </DataProvider>

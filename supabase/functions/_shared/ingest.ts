@@ -198,12 +198,19 @@ function twinCandidates(docs: Record<string, unknown>[], from: string): ManualTx
         !t.checkpoint &&
         !t.smsMatched &&
         !claimed.has(String(t.id)) &&
-        (t.type === 'gasto' || t.type === 'ingreso') &&
+        (t.type === 'gasto' || t.type === 'ingreso' || (t.type === 'pago_deuda' && t.source !== 'sms')) &&
         typeof t.amount === 'number' &&
         typeof t.date === 'string' &&
         t.date >= from,
     )
-    .map((t) => ({ id: String(t.id), type: String(t.type), amount: t.amount as number, date: t.date as string, sms: t.source === 'sms' }))
+    // Un abono a deuda anotado a mano es plata que salió: el SMS del débito llega como gasto y es el mismo movimiento
+    .map((t) => ({
+      id: String(t.id),
+      type: t.type === 'pago_deuda' ? 'gasto' : String(t.type),
+      amount: t.amount as number,
+      date: t.date as string,
+      sms: t.source === 'sms',
+    }))
 }
 
 /**

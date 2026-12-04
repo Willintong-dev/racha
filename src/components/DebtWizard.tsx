@@ -5,6 +5,7 @@ import type { Debt } from '../lib/db'
 import { DEBT_PRESETS } from '../lib/catalog'
 import { createDebt, updateDebt } from '../lib/actions'
 import { celebrate } from '../lib/celebrate'
+import { annualFromMonthly, monthlyRate } from '../lib/debts'
 import { currencySymbol, formatTyping, money, parseAmount } from '../lib/format'
 import { parseLocaleNumber } from '../lib/parse'
 import { BigButton, Chip, NumPad } from './ui'
@@ -44,9 +45,9 @@ export function DebtWizard({ seed, debt, onDone }: { seed?: DebtSeed; debt?: Deb
   const balanceN = parseAmount(balance)
   const monthlyN = parseAmount(monthly)
   const rateN = parseLocaleNumber(rateText.replace('%', ''))
-  // El simulador trabaja con tasa nominal anual: una tasa mensual se multiplica por 12
-  const annualRate = rateN > 0 ? (rateMode === 'mensual' ? rateN * 12 : rateN) : undefined
-  const monthlyInterest = annualRate ? (balanceN * annualRate) / 100 / 12 : 0
+  // Se guarda la tasa efectiva anual (E.A.): una mensual se convierte con (1 + m)^12 − 1, no × 12
+  const annualRate = rateN > 0 ? (rateMode === 'mensual' ? Math.round(annualFromMonthly(rateN) * 100) / 100 : rateN) : undefined
+  const monthlyInterest = annualRate ? balanceN * monthlyRate(annualRate) : 0
   const cuotaTooLow = annualRate !== undefined && monthlyN > 0 && monthlyN <= monthlyInterest
 
   const save = async () => {

@@ -4,7 +4,7 @@
  */
 export const FEATURES = {
   /** Deudas: pestaña, simulador, próximos pagos en Inicio y logros de deudas */
-  debts: false,
+  debts: true,
 }
 
 /** Logros que dependen de la sección de deudas (se esconden mientras esté apagada) */

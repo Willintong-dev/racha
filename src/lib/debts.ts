@@ -1,4 +1,4 @@
-import type { Debt, DebtStrategy, Transaction } from './db'
+import type { Debt, DebtPlan, DebtStrategy, Transaction } from './db'
 import { parseDate, toDateStr, todayStr } from './format'
 
 const daysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate()
@@ -114,7 +114,9 @@ export interface DueInfo {
 export function dueInfo(debt: Debt, txs: Transaction[], today = todayStr()): DueInfo {
   const t = parseDate(today)
   const paid = paidInMonth(debt.id, txs, today)
-  const cuota = Math.min(debt.monthlyPayment, debt.balance + paid)
+  // Con plan: lo que toca este mes (cuota + extra + cuotas liberadas); sin plan, la cuota
+  const monthly = debt.planPayment ?? debt.monthlyPayment
+  const cuota = Math.min(monthly, debt.balance + paid)
   const paidThisMonth = debt.balance <= 0 || paid >= cuota - 0.005
   const dueThisMonth = dueDateIn(debt.dueDay, t.getFullYear(), t.getMonth())
   const dueDate = paidThisMonth ? dueDateIn(debt.dueDay, t.getFullYear(), t.getMonth() + 1) : dueThisMonth
@@ -124,7 +126,7 @@ export function dueInfo(debt: Debt, txs: Transaction[], today = todayStr()): Due
     daysLeft,
     paidThisMonth,
     overdue: !paidThisMonth && daysLeft < 0,
-    remainingThisMonth: paidThisMonth ? 0 : Math.max(0, Math.min(debt.monthlyPayment - paid, debt.balance)),
+    remainingThisMonth: paidThisMonth ? 0 : Math.max(0, Math.min(monthly - paid, debt.balance)),
   }
 }
 
@@ -159,9 +161,34 @@ export interface SimResult {
   /** Ids en el orden en que se liquidan */
   order: string[]
   feasible: boolean
+  /** Mes a mes (índice 0 = mes 1): cuánto se le paga a cada deuda ese mes (cuota + lo que le llega del pozo) */
+  schedule: Record<string, number>[]
+}
+
+/** Un tramo del plan: meses seguidos en que se le paga lo mismo a cada deuda */
+export interface PlanStep {
+  /** Mes en que empieza (1 = el próximo pago) */
+  from: number
+  /** Mes en que termina (incluido): el mes en que se liquida una deuda */
+  to: number
+  /** Pago mensual a cada deuda activa en el tramo (el del primer mes; el último puede ser menor porque se liquida) */
+  pays: { id: string; amount: number }[]
 }
 
 const MAX_MONTHS = 600
+
+/**
+ * Tasa mensual a partir de la anual guardada, que es efectiva anual (E.A. / TEA): (1 + EA)^(1/12) − 1.
+ * Una E.A. del 24% es 1,81% al mes (no 2%).
+ */
+export function monthlyRate(annualPct: number) {
+  return annualPct > 0 ? Math.pow(1 + annualPct / 100, 1 / 12) - 1 : 0
+}
+
+/** Tasa efectiva anual (%) equivalente a una mensual (%): (1 + m)^12 − 1 */
+export function annualFromMonthly(monthlyPct: number) {
+  return monthlyPct > 0 ? (Math.pow(1 + monthlyPct / 100, 12) - 1) * 100 : 0
+}
 
 /** Orden de ataque: Avalancha = mayor interés primero. Bola de nieve = menor saldo primero. */
 export function attackOrder<T extends { balance: number; rate: number }>(debts: T[], strategy: DebtStrategy) {
@@ -178,24 +205,27 @@ export function attackOrder<T extends { balance: number; rate: number }>(debts: 
 export function simulate(debts: SimDebt[], extra: number, strategy: DebtStrategy, rollover = true): SimResult {
   const ds = debts.filter((d) => d.balance > 0.005).map((d) => ({ ...d }))
   const payoffMonth = new Map<string, number>()
+  const schedule: Record<string, number>[] = []
   let month = 0
   let totalInterest = 0
   let totalPaid = 0
 
   while (ds.some((d) => d.balance > 0.005) && month < MAX_MONTHS) {
     month++
+    const pays: Record<string, number> = {}
     let pool = extra
     for (const d of ds) {
       if (d.balance <= 0.005) {
         if (rollover) pool += d.payment
         continue
       }
-      const interest = (d.balance * d.rate) / 100 / 12
+      const interest = d.balance * monthlyRate(d.rate)
       d.balance += interest
       totalInterest += interest
       const p = Math.min(d.payment, d.balance)
       d.balance -= p
       totalPaid += p
+      pays[d.id] = p
       if (rollover) pool += d.payment - p
     }
     for (const d of attackOrder(
@@ -207,7 +237,9 @@ export function simulate(debts: SimDebt[], extra: number, strategy: DebtStrategy
       d.balance -= p
       pool -= p
       totalPaid += p
+      pays[d.id] = (pays[d.id] ?? 0) + p
     }
+    schedule.push(pays)
     for (const d of ds) {
       if (d.balance <= 0.005 && !payoffMonth.has(d.id)) {
         d.balance = 0
@@ -224,7 +256,87 @@ export function simulate(debts: SimDebt[], extra: number, strategy: DebtStrategy
     payoffMonth,
     order: [...payoffMonth.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id),
     feasible,
+    schedule,
   }
+}
+
+/**
+ * El plan en tramos: cada vez que se liquida una deuda empieza uno nuevo (su cuota y lo que recibía pasan a la
+ * siguiente). Ej. 1M/5M/10M con 100k cada una + 50k: meses 1–7 → 150k/100k/100k; 8–24 → 250k/100k; 25–46 → 350k.
+ */
+export function planSteps(r: SimResult): PlanStep[] {
+  const ends = [...new Set(r.payoffMonth.values())].sort((a, b) => a - b)
+  const steps: PlanStep[] = []
+  let from = 1
+  for (const to of ends) {
+    if (to < from) continue
+    const first = r.schedule[from - 1] ?? {}
+    const pays = Object.entries(first)
+      .filter(([, v]) => v > 0.005)
+      .map(([id, amount]) => ({ id, amount }))
+      .sort((a, b) => b.amount - a.amount)
+    steps.push({ from, to, pays })
+    from = to + 1
+  }
+  return steps
+}
+
+/** Deudas liquidadas cuya cuota sigue en la bola de nieve: su cuota se suma al extra del plan (moneda principal) */
+export function freedExtra(debts: Debt[], plan: DebtPlan | undefined, convert: (amount: number, code: string) => number) {
+  if (!plan?.freed) return 0
+  let s = 0
+  for (const d of debts) if (d.balance <= 0 && plan.freed[d.id] === 'sigue') s += convert(d.monthlyPayment, d.currency)
+  return s
+}
+
+/**
+ * Deudas que se liquidaron con el plan activo y aún no dicen qué hacer con su cuota (si sigue en la bola de nieve
+ * o vuelve al bolsillo). Solo si queda otra deuda por pagar: si era la última, no hay a dónde pasarla.
+ */
+export function pendingFreed(debts: Debt[], plan: DebtPlan | undefined) {
+  if (!plan || !debts.some((d) => d.balance > 0)) return []
+  return debts.filter(
+    (d) => d.balance <= 0 && d.monthlyPayment > 0 && !plan.freed?.[d.id] && (d.paidOffAt ?? 0) > (plan.appliedAt ?? 0),
+  )
+}
+
+/**
+ * Cuánto toca pagarle a cada deuda ESTE MES según el plan, en la moneda de la deuda. Se simula desde el saldo que
+ * tenía al empezar el mes (saldo + lo abonado este mes), así el monto no cambia mientras vas pagando.
+ * Deudas sin tasa de cambio a la moneda principal no entran (siguen con su cuota).
+ */
+export function planThisMonth(
+  debts: Debt[],
+  txs: Transaction[],
+  plan: DebtPlan | undefined,
+  convert: (amount: number, code: string) => number,
+  today = todayStr(),
+): Map<string, number> {
+  const out = new Map<string, number>()
+  if (!plan) return out
+  const sim: SimDebt[] = []
+  for (const d of debts) {
+    const paid = paidInMonth(d.id, txs, today)
+    const start = d.balance + paid
+    const k = convert(1, d.currency)
+    if (start <= 0.005 || !k) continue
+    sim.push({ id: d.id, balance: start * k, payment: d.monthlyPayment * k, rate: d.annualRate ?? 0 })
+  }
+  if (!sim.length) return out
+  // Cuotas liberadas que siguen en la bola: solo las de deudas que ya estaban en cero al empezar el mes
+  // (una liquidada este mes ya está en la simulación y su cuota pasa sola a la siguiente)
+  const freed = freedExtra(
+    debts.filter((d) => !sim.some((s) => s.id === d.id)),
+    plan,
+    convert,
+  )
+  const r = simulate(sim, plan.extra + freed, plan.strategy)
+  const first = r.schedule[0] ?? {}
+  for (const s of sim) {
+    const k = convert(1, debts.find((d) => d.id === s.id)!.currency)
+    out.set(s.id, Math.round(((first[s.id] ?? 0) / k) * 100) / 100)
+  }
+  return out
 }
 
 /** "marzo 2028" a partir de dentro de N meses */

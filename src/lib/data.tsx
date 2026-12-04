@@ -6,7 +6,7 @@ import { computeBalances, fixedCategories, isMovement, levelFromXp, makeLimitOf,
 import { computeStreak, type Streak } from './streak'
 import { activeLook } from './game'
 import { setMainCurrency, todayStr } from './format'
-import { withBalances } from './debts'
+import { planThisMonth, withBalances } from './debts'
 import { Splash } from '../screens/Splash'
 
 interface Data {
@@ -74,7 +74,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const txs = useMemo(() => allTxs?.filter(isMovement), [allTxs])
   const pendingSms = useMemo(() => allTxs?.filter((t) => t.pending && !t.checkpoint) ?? [], [allTxs])
   const checkpoints = useMemo(() => allTxs?.filter((t) => t.checkpoint) ?? [], [allTxs])
-  const debts = useMemo(() => rawDebts && txs && withBalances(rawDebts, txs), [rawDebts, txs])
   const balances = useMemo(() => computeBalances(accounts ?? [], txs ?? []), [accounts, txs])
   const main = profile?.currency ?? 'COP'
   const rates = profile?.rates
@@ -86,6 +85,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
     },
     [main, rates],
   )
+  const plan = profile?.debtPlan
+  const debts = useMemo(() => {
+    if (!rawDebts || !txs) return undefined
+    const list = withBalances(rawDebts, txs)
+    if (!plan) return list
+    // Con plan: cuánto toca pagarle a cada una este mes (cuota + extra + cuotas liberadas que le llegan)
+    const due = planThisMonth(list, txs, plan, convert)
+    return list.map((d) => (due.has(d.id) ? { ...d, planPayment: due.get(d.id) } : d))
+  }, [rawDebts, txs, plan, convert])
   const missing = useMemo(() => missingRates(accounts ?? [], main, rates), [accounts, main, rates])
 
   const fixedCats = useMemo(() => fixedCategories(profile?.fixedExpenses), [profile?.fixedExpenses])

@@ -185,7 +185,7 @@ export interface Profile {
   savings?: SavingsEntry[]
   dailyLimit?: number
   /** Plan elegido en el simulador de deudas */
-  debtPlan?: { strategy: DebtStrategy; extra: number }
+  debtPlan?: DebtPlan
   /** Logros desbloqueados: id → fecha (ms) */
   achievements?: Record<string, number>
   /** Lo que tiene puesto el avatar (ids del catálogo del vestidor) */
@@ -262,9 +262,27 @@ export interface Debt {
   xpExtraDay?: string
   /** Ya se dio el XP por liquidarla */
   xpPayoff?: boolean
+  /**
+   * Cuánto toca pagarle ESTE MES según el plan (cuota + extra + cuotas liberadas que le llegan), en su moneda.
+   * Se calcula al leer (DataProvider); nunca se guarda. Sin plan: undefined (se usa monthlyPayment).
+   */
+  planPayment?: number
 }
 
 export type DebtStrategy = 'avalancha' | 'bola'
+
+export interface DebtPlan {
+  strategy: DebtStrategy
+  /** Pago extra mensual, en moneda principal */
+  extra: number
+  /** Cuándo se aplicó (ms): solo las deudas liquidadas después preguntan qué hacer con su cuota */
+  appliedAt?: number
+  /**
+   * Qué hacer con la cuota de cada deuda liquidada con el plan activo: 'sigue' = pasa a la siguiente deuda
+   * (bola de nieve); 'bolsillo' = vuelve a ser dinero tuyo. Sin entrada = aún no se ha preguntado.
+   */
+  freed?: Record<string, 'sigue' | 'bolsillo'>
+}
 
 export interface Wardrobe {
   bg?: string

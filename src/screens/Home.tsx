@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import { useData } from '../lib/data'
-import { spentOn } from '../lib/finance'
+import { savingsBalance, spentOn } from '../lib/finance'
 import { money, todayStr } from '../lib/format'
 import { AnimatedMoney, Avatar, Empty, Page, Ring, XpBar } from '../components/ui'
 import { TxRow } from '../components/TxRow'
@@ -91,6 +91,22 @@ export function Home() {
 
       {/* ¿Apartas tu ahorro este periodo? (solo mientras no lo decidas) */}
       <SavingsAskCard />
+
+      {/* Con Deudas en la barra de abajo, Ahorro se abre desde aquí */}
+      {FEATURES.debts && (
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.97 }}
+          onClick={() => navigate('/ahorro')}
+          className="mt-4 flex min-h-12 w-full items-center gap-3 rounded-3xl bg-card px-4 py-3 text-left"
+        >
+          <span className="text-2xl">🐷</span>
+          <span className="flex-1 text-sm">
+            <b>Tu ahorro</b> <span className="text-muted">· {money(savingsBalance(profile.savings))} apartado</span>
+          </span>
+          <ChevronRight className="text-muted" />
+        </motion.button>
+      )}
 
       {/* Balance del mes: presupuesto del día a día vs lo gastado */}
       <MonthCard />

@@ -3,16 +3,17 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { useData } from '../lib/data'
-import { db, type DebtStrategy } from '../lib/db'
-import { attackOrder, durationLabel, monthsFromNow, recommendExtra, simulate, toSimDebts } from '../lib/debts'
+import { type DebtStrategy } from '../lib/db'
+import { attackOrder, durationLabel, freedExtra, monthsFromNow, planSteps, recommendExtra, simulate, toSimDebts } from '../lib/debts'
+import { applyDebtPlan, removeDebtPlan } from '../lib/actions'
 import { payPeriod, plannedSaving, savingLabel, sumItems } from '../lib/finance'
 import { celebrate } from '../lib/celebrate'
-import { money } from '../lib/format'
+import { formatTyping, money, parseAmount } from '../lib/format'
 import { BigButton, Empty, Page } from '../components/ui'
 
 const STRATEGIES: { id: DebtStrategy; emoji: string; name: string; pitch: string }[] = [
+  { id: 'bola', emoji: '⛄', name: 'Bola de nieve', pitch: 'Primero la más pequeña. Al terminarla, su cuota se suma a la siguiente.' },
   { id: 'avalancha', emoji: '🏔️', name: 'Avalancha', pitch: 'Primero la de mayor interés. Pagas menos en total.' },
-  { id: 'bola', emoji: '⛄', name: 'Bola de nieve', pitch: 'Primero la más pequeña. Ves deudas cerradas antes.' },
 ]
 
 export function DebtSimulator() {
@@ -39,25 +40,26 @@ export function DebtSimulator() {
       }),
     [profile, totalPayment, saving.amount],
   )
-  const [strategy, setStrategy] = useState<DebtStrategy>(profile.debtPlan?.strategy ?? 'avalancha')
+  const [strategy, setStrategy] = useState<DebtStrategy>(profile.debtPlan?.strategy ?? 'bola')
   const [extra, setExtra] = useState(profile.debtPlan?.extra ?? rec?.amount ?? 0)
   const [showHow, setShowHow] = useState(false)
 
   const maxExtra = Math.max(Math.ceil(totalPayment * 1.5), Math.ceil((rec?.amount ?? 0) * 1.5), extra, 10)
   const step = Math.max(1, Math.round(maxExtra / 100))
+  // Cuotas de deudas ya terminadas que decidiste seguir pasando a la siguiente (bola de nieve)
+  const freed = freedExtra(debts, profile.debtPlan, convert)
 
-  // "Sin extra" con la misma estrategia: aísla el efecto del pago extra
-  const noExtra = useMemo(() => simulate(sim, 0, strategy), [sim, strategy])
-  // Pagar cada deuda por separado (sin pasar cuotas liberadas a la siguiente)
+  // Línea base: pagar solo las cuotas, cada deuda por su lado (sin extra ni pasar cuotas liberadas)
   const separate = useMemo(() => simulate(sim, 0, strategy, false), [sim, strategy])
   const results = useMemo(
-    () => ({ avalancha: simulate(sim, extra, 'avalancha'), bola: simulate(sim, extra, 'bola') }),
-    [sim, extra],
+    () => ({ avalancha: simulate(sim, extra + freed, 'avalancha'), bola: simulate(sim, extra + freed, 'bola') }),
+    [sim, extra, freed],
   )
   const r = results[strategy]
-  const monthsSaved = noExtra.feasible && r.feasible ? noExtra.months - r.months : undefined
-  const interestSaved = noExtra.totalInterest - r.totalInterest
-  const rolloverGain = separate.feasible && noExtra.feasible ? separate.months - noExtra.months : 0
+  const steps = useMemo(() => (r.feasible ? planSteps(r) : []), [r])
+  const monthsSaved = separate.feasible && r.feasible ? separate.months - r.months : undefined
+  // Intereses ahorrados solo si la línea base termina (si no, sus intereses no significan nada)
+  const interestSaved = separate.feasible ? separate.totalInterest - r.totalInterest : 0
   const allNoRate = sim.every((d) => d.rate === 0)
   const nameOf = (id: string) => active.find((d) => d.id === id)
   const targetId = attackOrder(sim, strategy)[0]?.id
@@ -160,11 +162,21 @@ export function DebtSimulator() {
             💡 Agrega tu ingreso mensual en <b>Perfil</b> y te recomiendo cuánto poner extra →
           </button>
         )}
-        <div className="flex items-end justify-between">
-          <p className="font-bold">Pago extra al mes</p>
-          <motion.p key={extra} initial={{ scale: 1.15 }} animate={{ scale: 1 }} className="text-2xl font-black text-accent">
-            +{money(extra)}
-          </motion.p>
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="extra" className="font-bold">
+            Pago extra al mes
+          </label>
+          <div className="flex items-center gap-1 rounded-2xl border border-line bg-card2 px-3 py-1.5">
+            <span className="text-lg font-black text-accent">+</span>
+            <input
+              id="extra"
+              inputMode="numeric"
+              value={extra ? formatTyping(String(extra)) : ''}
+              placeholder="0"
+              onChange={(e) => setExtra(parseAmount(e.target.value.replace(/[^\d]/g, '')))}
+              className="w-28 bg-transparent text-right text-xl font-black text-accent tabular-nums outline-none"
+            />
+          </div>
         </div>
         <input
           type="range"
@@ -175,7 +187,8 @@ export function DebtSimulator() {
           onChange={(e) => setExtra(Number(e.target.value))}
           className="mt-3 w-full accent-[#8b5cf6]"
         />
-        <p className="mt-1 text-xs text-muted">Además de tus cuotas ({money(totalPayment)}/mes). Cuando liquidas una deuda, su cuota se suma al ataque de la siguiente.</p>
+        <p className="mt-1 text-xs text-muted">Además de tus cuotas ({money(totalPayment)}/mes). Cuando liquidas una deuda, su cuota se suma a la siguiente.</p>
+        {freed > 0 && <p className="mt-1 text-xs font-bold text-good">⛄ + {money(freed)}/mes de deudas que ya terminaste y siguen en la bola</p>}
       </div>
 
       {/* Resultado */}
@@ -205,25 +218,22 @@ export function DebtSimulator() {
                   )}
                 </div>
                 <div className="rounded-2xl bg-black/20 p-3">
-                  <p className="text-muted">Gracias al extra</p>
+                  <p className="text-muted">vs. solo cuotas</p>
                   <p className="font-black text-good">
-                    {extra === 0
-                      ? '—'
+                    {!separate.feasible
+                      ? '¡Así sí terminas!'
                       : monthsSaved && monthsSaved > 0
-                        ? `${monthsSaved} ${monthsSaved === 1 ? 'mes' : 'meses'} antes`
-                        : noExtra.feasible
-                          ? 'Menos de 1 mes'
-                          : '¡Ahora sí terminas!'}
+                        ? `${durationLabel(monthsSaved)} antes`
+                        : 'Igual'}
                   </p>
                   {interestSaved > 0.5 && <p className="text-xs font-bold text-good">ahorras {money(interestSaved)}</p>}
                 </div>
               </div>
-              {rolloverGain > 0 && (
-                <p className="mt-3 text-xs text-muted">
-                  ✨ Además, pasar la cuota de cada deuda terminada a la siguiente te adelanta {rolloverGain}{' '}
-                  {rolloverGain === 1 ? 'mes' : 'meses'} frente a pagarlas por separado.
-                </p>
-              )}
+              <p className="mt-3 text-xs text-muted">
+                {separate.feasible
+                  ? `Pagando solo las cuotas, cada una por su lado, terminarías en ${durationLabel(separate.months)}.`
+                  : 'Pagando solo las cuotas, alguna deuda nunca se termina: los intereses crecen más que su cuota.'}
+              </p>
               {allNoRate && (
                 <p className="mt-2 text-xs text-warn">Sin tasas de interés no podemos calcular intereses ni cuál deuda te cuesta más. Agrégalas en cada deuda → Editar.</p>
               )}
@@ -257,6 +267,40 @@ export function DebtSimulator() {
             )
           })}
         </div>
+      )}
+
+      {/* El plan mes a mes: cuánto pagarle a cada deuda y cuándo cambia */}
+      {steps.length > 0 && (
+        <>
+          <h2 className="mt-6 text-lg font-extrabold">Tu plan mes a mes</h2>
+          <p className="mb-2 text-xs text-muted">Cada vez que terminas una deuda, lo que le pagabas se suma a la siguiente.</p>
+          <div className="flex flex-col gap-2">
+            {steps.map((st, i) => (
+              <div key={st.from} className="rounded-2xl bg-card p-3">
+                <p className="text-xs font-extrabold text-muted">
+                  {st.from === st.to ? `MES ${st.from}` : `MESES ${st.from} A ${st.to}`} · {monthsFromNow(st.from)}
+                  {st.from !== st.to && ` – ${monthsFromNow(st.to)}`}
+                </p>
+                <div className="mt-1 flex flex-col gap-0.5">
+                  {st.pays.map((p) => {
+                    const d = nameOf(p.id)
+                    const finishes = r.payoffMonth.get(p.id) === st.to
+                    return (
+                      <div key={p.id} className="flex items-center justify-between gap-2 text-sm">
+                        <span className="min-w-0 truncate">
+                          {d?.emoji} {d?.name}
+                          {finishes && <span className="ml-1 text-xs font-bold text-good">· la terminas ✓</span>}
+                        </span>
+                        <b className="tabular-nums">{money(p.amount)}</b>
+                      </div>
+                    )
+                  })}
+                </div>
+                {i === 0 && <p className="mt-1 text-[11px] text-muted">El último mes de cada tramo puede ser menos: es lo que falta para terminar.</p>}
+              </div>
+            ))}
+          </div>
+        </>
       )}
 
       {/* Calendario: en qué mes se liquida cada deuda. La 🎯 es la que recibe el dinero extra hoy
@@ -311,7 +355,7 @@ export function DebtSimulator() {
       <div className="mt-6">
         <BigButton
           onClick={async () => {
-            await db.profiles.update(userId, { debtPlan: { strategy, extra } })
+            await applyDebtPlan(userId, strategy, extra)
             celebrate.emit({ kind: 'info', text: `Plan ${strategy === 'avalancha' ? 'Avalancha' : 'Bola de nieve'} activado 🎯` })
             navigate('/deudas')
           }}
@@ -323,7 +367,7 @@ export function DebtSimulator() {
           <button
             type="button"
             onClick={async () => {
-              await db.profiles.update(userId, { debtPlan: undefined })
+              await removeDebtPlan(userId)
               celebrate.emit({ kind: 'info', text: 'Plan quitado' })
             }}
             className="mt-3 w-full text-center text-sm font-bold text-muted"

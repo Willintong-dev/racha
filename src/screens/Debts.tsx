@@ -5,7 +5,7 @@ import { ChevronRight, Plus } from 'lucide-react'
 import { useData } from '../lib/data'
 import { type Debt, type MonthlyItem } from '../lib/db'
 import { removeDebtItem } from '../lib/actions'
-import { attackOrder, dueInfo, dueLabel, durationLabel, monthsFromNow, simulate, toSimDebts } from '../lib/debts'
+import { attackOrder, dueInfo, dueLabel, durationLabel, freedExtra, monthsFromNow, simulate, toSimDebts } from '../lib/debts'
 import { money } from '../lib/format'
 import { AnimatedMoney, Empty, Page, Sheet } from '../components/ui'
 import { DebtWizard, type DebtSeed } from '../components/DebtWizard'
@@ -34,8 +34,8 @@ export function Debts() {
   const sim = useMemo(() => {
     const sd = toSimDebts(active, convert)
     if (!sd.length) return null
-    return plan ? simulate(sd, plan.extra, plan.strategy) : simulate(sd, 0, 'avalancha', false)
-  }, [active, convert, plan])
+    return plan ? simulate(sd, plan.extra + freedExtra(debts, plan, convert), plan.strategy) : simulate(sd, 0, 'avalancha', false)
+  }, [active, debts, convert, plan])
   // Con plan: la deuda a la que va el dinero extra este mes
   const target = useMemo(() => {
     if (!plan) return undefined
@@ -224,7 +224,12 @@ function DebtCard({
       </div>
       <div className="mt-2 flex items-center justify-between gap-2 text-xs">
         <span className="font-bold text-muted">
-          {Math.round(pct * 100)}% pagado · {money(debt.monthlyPayment, { currency: debt.currency })}/mes
+          {Math.round(pct * 100)}% pagado ·{' '}
+          {debt.planPayment !== undefined && Math.abs(debt.planPayment - debt.monthlyPayment) > 0.005 ? (
+            <span className="text-accent">este mes {money(debt.planPayment, { currency: debt.currency })}</span>
+          ) : (
+            <>{money(debt.monthlyPayment, { currency: debt.currency })}/mes</>
+          )}
         </span>
         <span className={`shrink-0 rounded-full px-2 py-1 font-bold ${tone}`}>{dueLabel(info)}</span>
       </div>

@@ -343,6 +343,13 @@ export function dueItems(
     if (d.balance <= 0 && !inPeriod.some((t) => t.type === 'pago_deuda' && t.debtId === d.id)) continue
     if (!(d.monthlyPayment > 0)) continue
     const paidV = inPeriod.filter((t) => t.type === 'pago_deuda' && t.debtId === d.id).reduce((s, t) => s + toMain(t.amount, t.accountId), 0)
+    // Con plan de deudas: lo que toca este mes (cuota + extra + cuotas liberadas). Abonar parte deja pendiente el resto.
+    if (d.planPayment !== undefined) {
+      const planned = convert(d.planPayment, d.currency)
+      const paid = paidV >= planned - 0.005
+      items.push({ id: `debt:${d.id}`, name: d.name, emoji: '💳', amount: paid ? planned : planned - paidV, paid, paidAmount: paidV || undefined })
+      continue
+    }
     items.push({ id: `debt:${d.id}`, name: d.name, emoji: '💳', amount: convert(d.monthlyPayment, d.currency), paid: paidV > 0, paidAmount: paidV || undefined })
   }
   return items

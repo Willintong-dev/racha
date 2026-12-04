@@ -41,6 +41,8 @@ export function DebtDetail() {
   const accBalance = balances.get(debt.payFromAccountId) ?? 0
   const paidOff = debt.balance <= 0
   const cuotaAmount = info.paidThisMonth ? Math.min(debt.monthlyPayment, debt.balance) : info.remainingThisMonth
+  // Con plan: este mes le toca más que la cuota (extra y cuotas liberadas de la bola de nieve)
+  const planExtra = debt.planPayment !== undefined ? Math.round((debt.planPayment - debt.monthlyPayment) * 100) / 100 : 0
 
   const open = (k: SheetKind, initial = '') => {
     setValue(initial)
@@ -100,8 +102,17 @@ export function DebtDetail() {
 
           <div className="mt-4 flex flex-col gap-2">
             <BigButton onClick={payCuota} disabled={busy || cuotaAmount <= 0}>
-              {info.paidThisMonth ? `Adelantar cuota · ${money(cuotaAmount, { currency: cur })}` : `Pagar cuota · ${money(cuotaAmount, { currency: cur })}`}
+              {info.paidThisMonth
+                ? `Adelantar cuota · ${money(cuotaAmount, { currency: cur })}`
+                : planExtra > 0.005
+                  ? `Pagar lo de este mes · ${money(cuotaAmount, { currency: cur })}`
+                  : `Pagar cuota · ${money(cuotaAmount, { currency: cur })}`}
             </BigButton>
+            {planExtra > 0.005 && !info.paidThisMonth && (
+              <p className="text-center text-xs font-bold text-accent">
+                Tu plan: cuota {money(debt.monthlyPayment, { currency: cur })} + {money(planExtra, { currency: cur })} extra = {money(debt.planPayment ?? 0, { currency: cur })} este mes
+              </p>
+            )}
             <p className="text-center text-xs text-muted">
               Sale de {account?.name ?? '—'} ({money(accBalance, { currency: account?.currency ?? cur })})
             </p>

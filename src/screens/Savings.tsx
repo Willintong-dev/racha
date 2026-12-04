@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
+import { FEATURES } from '../lib/features'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useData } from '../lib/data'
 import { withdrawSaving } from '../lib/actions'
@@ -17,6 +20,7 @@ export function Savings() {
   const period = useCurrentPeriod()
   const [changing, setChanging] = useState(false)
   const [useOpen, setUseOpen] = useState(false)
+  const navigate = useNavigate()
 
   const balance = savingsBalance(profile.savings)
   const current = savingsDecision(profile.savings, period.start)
@@ -24,6 +28,12 @@ export function Savings() {
 
   return (
     <Page>
+      {/* Con Deudas prendida, Ahorro no es pestaña: se vuelve con la flecha */}
+      {FEATURES.debts && (
+        <button type="button" onClick={() => navigate(-1)} className="-ml-2 p-2 text-muted" aria-label="Volver">
+          <ArrowLeft />
+        </button>
+      )}
       <h1 className="text-2xl font-black">Ahorro</h1>
 
       <div className="mt-4 rounded-3xl border border-good/30 bg-gradient-to-br from-good/20 to-good/5 p-5 text-center">

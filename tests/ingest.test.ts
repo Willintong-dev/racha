@@ -469,6 +469,21 @@ const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'CO
   ok(r.body.status === 'pending' && t?.dupOf === 'm1' && /a mano/.test(r.body.message), `en vivo: igual a uno anotado a mano → por revisar (${r.body.message})`)
 }
 {
+  // Abono a deuda anotado a mano + el SMS del débito del banco: es el mismo movimiento → ¿Repetido?, no se resta dos veces
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
+  s.docs.set(`${UID}|transaction|pd1`, { data: { userId: UID, type: 'pago_deuda', debtId: 'd1', amount: 84.5, accountId: 'cur', date: '2026-11-30', note: 'Cuota' }, deleted: false })
+  const r = await ingest({ token: TOKEN, text: CARD }, s, NOW)
+  const t = s.get(String(r.body.id))
+  ok(r.body.status === 'pending' && t?.dupOf === 'pd1', `en vivo: igual a un abono a deuda anotado a mano → por revisar (${r.body.message})`)
+}
+{
+  // Un abono a deuda que llegó por SMS no sirve de gemelo (dos SMS de gasto distintos son dos movimientos)
+  const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
+  s.docs.set(`${UID}|transaction|pd2`, { data: { userId: UID, type: 'pago_deuda', debtId: 'd1', amount: 84.5, accountId: 'cur', date: '2026-11-30', source: 'sms' }, deleted: false })
+  const r = await ingest({ token: TOKEN, text: CARD }, s, NOW)
+  ok(r.body.status === 'created', `abono que vino por SMS: no es gemelo (${r.body.status})`)
+}
+{
   // Dos compras iguales por SMS (mismo monto y día, SMS distintos) son dos compras: no es repetido
   const s = await makeStore({ profile: { userId: UID, currency: 'QAR', payday: 25, smsCapture: { enabled: true, accounts: { '2693': 'cur' } } } })
   const a1 = await ingest({ token: TOKEN, text: CARD }, s, NOW)

@@ -13,6 +13,8 @@ const MODEL = 'claude-haiku-5-5'
 
 const SYSTEM = `You read ONE SMS received on a phone and decide whether it notifies a real money movement on the user's own bank account or card (a purchase, payment, withdrawal, transfer sent or received, salary, refund).
 
+Money moved into or out of a savings "pocket" of the same account (bolsillo, colchón, alcancía, cajita, meta de ahorro) IS a transaction: type "gasto" when it went into the pocket, "ingreso" when it came back out to the account.
+
 Return is_transaction=false for anything else: promotions or offers, OTP / verification codes, declined or failed transactions, balance-only notices, payment reminders, bills due, loan offers.
 
 When is_transaction=true:

@@ -2,7 +2,21 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Account, type Debt, type Profile, type Transaction, type Wardrobe } from './db'
 import { useAuth } from './auth'
-import { computeBalances, fixedCategories, isMovement, levelFromXp, makeLimitOf, makeToMain, missingRates, overLimitDays, rateOf, variableByDay, type ToMain } from './finance'
+import {
+  computeBalances,
+  fixedCategories,
+  isMovement,
+  levelFromXp,
+  makeLimitOf,
+  makeToMain,
+  missingRates,
+  overLimitDays,
+  pocketIds,
+  rateOf,
+  spendView,
+  variableByDay,
+  type ToMain,
+} from './finance'
 import { computeStreak, type Streak } from './streak'
 import { activeLook } from './game'
 import { setMainCurrency, todayStr } from './format'
@@ -18,6 +32,11 @@ interface Data {
    * puntos de control del banco (no son movimientos).
    */
   txs: Transaction[]
+  /**
+   * Los mismos movimientos como cuentan para GASTAR (ver spendView): sin lo que pasa dentro de los bolsillos, y lo que
+   * entra o sale de un bolsillo como salida/entrada. Úsalo para "Te queda", límite diario y gasto de hoy; para saldos, `txs`.
+   */
+  spendTxs: Transaction[]
   /** SMS de bancos desconocidos que esperan confirmación (ver Transaction.pending) */
   pendingSms: Transaction[]
   /** Puntos de control: SMS de plata entre tus cuentas que solo traen los saldos del banco (ver Transaction.checkpoint) */
@@ -99,10 +118,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const fixedCats = useMemo(() => fixedCategories(profile?.fixedExpenses), [profile?.fixedExpenses])
   const today = useToday()
   const streak = useMemo(() => computeStreak(profile?.checkIns, profile?.frozenDays, today), [profile?.checkIns, profile?.frozenDays, today])
-  const byDay = useMemo(() => variableByDay(txs ?? [], toMain, fixedCats), [txs, toMain, fixedCats])
+  const spendTxs = useMemo(() => spendView(txs ?? [], pocketIds(accounts ?? [])), [txs, accounts])
+  const byDay = useMemo(() => variableByDay(spendTxs, toMain, fixedCats), [spendTxs, toMain, fixedCats])
   const limitOf = useMemo(
-    () => (profile && txs ? makeLimitOf({ profile, txs, toMain }) : () => undefined),
-    [profile, txs, toMain],
+    () => (profile && txs ? makeLimitOf({ profile, txs: spendTxs, toMain }) : () => undefined),
+    [profile, txs, spendTxs, toMain],
   )
   const overDays = useMemo(() => overLimitDays(byDay, limitOf), [byDay, limitOf])
   const level = useMemo(() => levelFromXp(profile?.xp ?? 0), [profile?.xp])
@@ -116,7 +136,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   setMainCurrency(main)
 
   return (
-    <Ctx.Provider value={{ userId, profile, accounts, txs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, overDays, limitOf, look, level, pendingSms, checkpoints }}>
+    <Ctx.Provider value={{ userId, profile, accounts, txs, spendTxs, debts, balances, main, toMain, convert, currencyOf, missing, fixedCats, streak, overDays, limitOf, look, level, pendingSms, checkpoints }}>
       {children}
     </Ctx.Provider>
   )

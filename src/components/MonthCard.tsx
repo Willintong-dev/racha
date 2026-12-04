@@ -20,12 +20,12 @@ const shortDate = (s: string) => parseDate(s).toLocaleDateString('es', { day: 'n
 
 /** "Este sueldo" (de día de pago a día de pago): cuánto te queda para el día a día y si vas a buen ritmo. */
 export function MonthCard() {
-  const { userId, profile, debts, txs, toMain, convert, accounts, checkpoints, balances, main } = useData()
+  const { userId, profile, debts, txs, spendTxs, toMain, convert, accounts, checkpoints, balances, main } = useData()
   const navigate = useNavigate()
   const reduce = useReducedMotion()
   const [open, setOpen] = useState(false)
   const today = todayStr()
-  const b = useMemo(() => monthBalance({ profile, debts, txs, toMain, convert, today }), [profile, debts, txs, toMain, convert, today])
+  const b = useMemo(() => monthBalance({ profile, debts, txs: spendTxs, toMain, convert, today }), [profile, debts, spendTxs, toMain, convert, today])
   // Cuentas ajustadas o con saldo del banco: cuánto de lo que hay venía de antes del periodo (no es de este mes)
   const carried = useMemo(
     () => (b ? carriedOver({ accounts, txs, checkpoints, balances, main, periodStart: b.period.start }) : []),
@@ -238,6 +238,12 @@ export function MonthCard() {
               <HowLine label="− Fijos y presupuestos pagados" value={money(b.fixedSpent)} />
               <HowLine label="− Gastos del día a día" value={money(b.variableSpent)} />
               {b.oneOffSpent > 0 && <HowLine label="− Pagos únicos" value={money(b.oneOffSpent)} />}
+              {Math.abs(b.pocketNet) > 0.005 && (
+                <HowLine
+                  label={b.pocketNet > 0 ? '− Guardado en bolsillos' : '+ Sacado de bolsillos'}
+                  value={money(Math.abs(b.pocketNet))}
+                />
+              )}
               {b.debtPaid > 0 && <HowLine label="− Abonos a deudas" value={money(b.debtPaid)} />}
               {b.adjustOut > 0 && <HowLine label="− Ajustes al banco (gastos sin anotar)" value={money(b.adjustOut)} />}
               <div className="my-1 h-px bg-line" />

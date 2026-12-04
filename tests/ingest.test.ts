@@ -2,7 +2,7 @@
  * Pruebas de la Edge Function ingest-sms (su lógica, con un almacén en memoria que imita user_docs + sms_tokens).
  * Ejecutar: esbuild tests/ingest.test.ts --bundle --platform=node --outfile=ingest.test.mjs --format=esm && node ingest.test.mjs
  */
-import { ingest, ingestBatch, periodStart, RateLimited, sha256Hex, type IngestStore } from '../supabase/functions/_shared/ingest'
+import { ingest, ingestBatch, periodStart, pocketSms, RateLimited, sha256Hex, type IngestStore } from '../supabase/functions/_shared/ingest'
 import { payPeriod } from '../src/lib/finance'
 
 let failures = 0
@@ -536,6 +536,36 @@ const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'CO
   s.docs.get(cpId!)!.data.undone = true
   await ingestBatch({ token: TOKEN, messages: [OWN], today: '2026-12-02' }, s, NOW)
   ok(s.docs.get(cpId!)!.data.undone !== true, 'al volver a cargar, el punto de control revive')
+}
+// --- Bolsillos: el SMS pasa la plata de la cuenta al bolsillo (y lo crea si no existe) ---
+{
+  const ps = (t: string, ty: 'gasto' | 'ingreso' = 'gasto') => JSON.stringify(pocketSms(t, ty))
+  ok(ps('Guardaste $50.000 en tu bolsillo VIAJE el 01/12') === '{"dir":"in","name":"Viaje","named":true}', `nombre en mayúsculas → Viaje (${ps('Guardaste $50.000 en tu bolsillo VIAJE el 01/12')})`)
+  ok(ps('Moviste $20.000 a tu colchón.') === '{"dir":"in","name":"Colchón","named":false}', `sin nombre: la palabra (${ps('Moviste $20.000 a tu colchón.')})`)
+  ok(ps('Sacaste $10.000 de tu bolsillo "Carro nuevo"') === '{"dir":"out","name":"Carro nuevo","named":true}', `sacaste + nombre entre comillas → sale (${ps('Sacaste $10.000 de tu bolsillo "Carro nuevo"')})`)
+  ok(ps('Recibiste $10.000 desde tu alcancía', 'ingreso').includes('"dir":"out"'), 'ingreso desde la alcancía → sale del bolsillo')
+  ok(pocketSms('Compra por $45.000 en EXITO', 'gasto') === null, 'una compra normal no es de bolsillo')
+
+  const prof = { userId: UID, currency: 'COP', smsCapture: { enabled: true } }
+  const accs = [{ id: 'ban', userId: UID, name: 'Bancolombia', type: 'banco', currency: 'COP', isPrimary: true, archived: false }]
+  const s = await makeStore({ profile: prof, accounts: accs })
+  const r1 = await ingest({ token: TOKEN, text: 'Bancolombia: Guardaste $50.000 en tu bolsillo VIAJE el 01/12/2026.' }, s, NOW, async () => 'none')
+  const t1 = s.get(r1.body.id!)
+  const pk = s.docs.get(`${UID}|account|pocket_ban_viaje`)?.data
+  ok(r1.body.status === 'created' && /al bolsillo Viaje/.test(r1.body.message) && /nuevo/.test(r1.body.message), `entra aunque la IA diga "no es movimiento"; avisa que creó el bolsillo (${r1.body.message})`)
+  ok(!!pk && pk.pocket === true && pk.parentId === 'ban' && pk.name === 'Viaje' && pk.currency === 'COP' && pk.initialBalance === 0, `crea el bolsillo Viaje dentro de Bancolombia (${JSON.stringify(pk)})`)
+  ok(t1?.type === 'transferencia' && t1.accountId === 'ban' && t1.toAccountId === 'pocket_ban_viaje' && t1.amount === 50000 && t1.toAmount === 50000 && !t1.pending && !t1.categoryId, `transferencia cuenta → bolsillo, sin revisar (${JSON.stringify(t1)})`)
+
+  const r2 = await ingest({ token: TOKEN, text: 'Bancolombia: Guardaste $20.000 en tu bolsillo Viaje el 02/12/2026.' }, s, NOW, async () => 'none')
+  ok(s.get(r2.body.id!)?.toAccountId === 'pocket_ban_viaje' && [...s.docs.keys()].filter((k) => k.includes('|account|')).length === 2, 'el segundo SMS usa el mismo bolsillo (no crea otro)')
+  const r3 = await ingest({ token: TOKEN, text: 'Bancolombia: Sacaste $10.000 de tu bolsillo Viaje el 03/12/2026.' }, s, NOW, async () => 'none')
+  const t3 = s.get(r3.body.id!)
+  ok(t3?.accountId === 'pocket_ban_viaje' && t3.toAccountId === 'ban' && t3.amount === 10000 && /del bolsillo Viaje/.test(r3.body.message), `sacar: bolsillo → cuenta (${r3.body.message})`)
+
+  // Bolsillo ya creado con otro nombre y el SMS no dice cuál: usa el único que hay
+  const s2 = await makeStore({ profile: prof, accounts: [...accs, { id: 'em', userId: UID, name: 'Emergencias', type: 'ahorro', currency: 'COP', pocket: true, parentId: 'ban', archived: false }] })
+  const r4 = await ingest({ token: TOKEN, text: 'Moviste $5.000 a tu bolsillo el 04/12/2026' }, s2, NOW)
+  ok(s2.get(r4.body.id!)?.toAccountId === 'em' && [...s2.docs.keys()].filter((k) => k.includes('|account|')).length === 2, `sin nombre y un solo bolsillo: va a ese (${r4.body.message})`)
 }
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
 if (failures) process.exit(1)

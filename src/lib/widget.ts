@@ -15,11 +15,11 @@ import { stable } from './merge'
 
 /** Números del widget para hoy (null en lo que no aplica, p. ej. sin ingreso definido) */
 export function useWidgetData(): WidgetData | undefined {
-  const { profile, debts, txs, toMain, convert, streak, main } = useData()
+  const { profile, debts, txs, spendTxs, toMain, convert, streak, main } = useData()
   const today = todayStr()
   return useMemo(() => {
     if (!profile) return undefined
-    const b = monthBalance({ profile, debts, txs, toMain, convert, today })
+    const b = monthBalance({ profile, debts, txs: spendTxs, toMain, convert, today })
     const r2 = (n: number) => Math.round(n * 100) / 100
     return {
       remaining: b ? r2(b.remaining) : null,
@@ -37,7 +37,7 @@ export function useWidgetData(): WidgetData | undefined {
         limit: r2(item.amount),
       })),
     }
-  }, [profile, debts, txs, toMain, convert, streak, main, today])
+  }, [profile, debts, txs, spendTxs, toMain, convert, streak, main, today])
 }
 
 /** Sube los números al perfil cuando cambian (solo si hay un código de widget creado) */

@@ -58,6 +58,42 @@ export function computeBalances(accounts: Account[], txs: Transaction[]) {
 }
 
 /** Categorías de tus gastos fijos: ya están presupuestadas, no cuentan contra el límite diario. */
+/** Ids de las cuentas que son bolsillos (no archivadas o archivadas: su historia sigue siendo de bolsillo) */
+export function pocketIds(accounts: Account[]) {
+  return new Set(accounts.filter((a) => a.pocket).map((a) => a.id))
+}
+
+/**
+ * Movimientos tal como cuentan para GASTAR ("Te queda", límite diario, racha): la plata de los bolsillos no es del
+ * día a día. Lo que pasa dentro de un bolsillo (gastos, ingresos, ajustes) no cuenta; pasar plata de una cuenta a un
+ * bolsillo es una salida (pocketMove, monto +) y sacarla es una entrada (monto −). Entre bolsillos, o entre cuentas
+ * normales, la transferencia queda igual. Los saldos de las cuentas se calculan con los movimientos reales, no con esto.
+ */
+export function spendView(txs: Transaction[], pockets: Set<string>): Transaction[] {
+  if (!pockets.size) return txs
+  const out: Transaction[] = []
+  for (const t of txs) {
+    const fromP = pockets.has(t.accountId)
+    if (t.type !== 'transferencia') {
+      if (!fromP) out.push(t)
+      continue
+    }
+    const toP = !!t.toAccountId && pockets.has(t.toAccountId)
+    if (fromP === toP) {
+      out.push(t)
+      continue
+    }
+    const move: Transaction = fromP
+      ? { ...t, type: 'gasto', oneOff: true, pocketMove: true, accountId: t.toAccountId!, amount: -(t.toAmount ?? t.amount) }
+      : { ...t, type: 'gasto', oneOff: true, pocketMove: true }
+    delete move.toAccountId
+    delete move.toAmount
+    delete move.categoryId
+    out.push(move)
+  }
+  return out
+}
+
 export function fixedCategories(fixed?: MonthlyItem[]) {
   return new Set((fixed ?? []).map((f) => f.categoryId).filter((c): c is string => !!c))
 }
@@ -376,6 +412,8 @@ export interface MonthBalance {
   variableSpent: number
   /** Gastos en categorías de gastos fijos y presupuestos (arriendo, mercado, transporte…) */
   fixedSpent: number
+  /** Neto que pasó a bolsillos en el periodo (lo que metiste − lo que sacaste; negativo si sacaste más) */
+  pocketNet: number
   /** Pagos únicos del periodo */
   oneOffSpent: number
   /** Abonos a deudas en el periodo */
@@ -436,6 +474,7 @@ export function monthBalance(p: {
   let variableSpent = 0
   let spentToday = 0
   let oneOffSpent = 0
+  let pocketNet = 0
   let fixedSpent = 0
   let debtPaid = 0
   const adjOut = netAdjustOut(txs, toMain, (d) => d >= period.start && d <= today)
@@ -443,7 +482,8 @@ export function monthBalance(p: {
     if (t.date < period.start || t.date > today) continue
     const v = toMain(t.amount, t.accountId)
     if (t.type === 'gasto') {
-      if (t.oneOff) oneOffSpent += v
+      if (t.pocketMove) pocketNet += v
+      else if (t.oneOff) oneOffSpent += v
       else if (t.categoryId && fixedCats.has(t.categoryId)) fixedSpent += v
       else {
         variableSpent += v
@@ -451,7 +491,7 @@ export function monthBalance(p: {
       }
     } else if (t.type === 'pago_deuda') debtPaid += v
   }
-  const totalOut = variableSpent + fixedSpent + oneOffSpent + debtPaid + adjOut
+  const totalOut = variableSpent + fixedSpent + oneOffSpent + pocketNet + debtPaid + adjOut
   // Redondeado a centavos: sumas de decimales no deben dejar "te pasaste por 0,00"
   const remaining = Math.round((budget - totalOut) * 100) / 100
   const due = dueItems(profile, p.debts, txs, toMain, p.convert, period, today)
@@ -474,6 +514,7 @@ export function monthBalance(p: {
     variableSpent,
     fixedSpent,
     oneOffSpent,
+    pocketNet,
     debtPaid,
     adjustOut: adjOut,
     totalOut,

@@ -127,7 +127,8 @@ export function carriedOver(p: {
 }): { id: string; where: string; total: number; before: number }[] {
   const out: { id: string; where: string; total: number; before: number }[] = []
   for (const acc of p.accounts) {
-    if (acc.archived || acc.currency !== p.main) continue
+    // Los bolsillos no son plata para gastar: no entran en el puente con "Te queda"
+    if (acc.archived || acc.pocket || acc.currency !== p.main) continue
     const check = bankCheck(acc, p.txs, p.checkpoints, p.balances.get(acc.id))
     const adjusted = p.txs.some((t) => t.type === 'ajuste' && t.accountId === acc.id)
     if (!check && !adjusted) continue

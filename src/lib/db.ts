@@ -16,6 +16,14 @@ export interface Account {
   color: string
   archived: boolean
   createdAt: number
+  /**
+   * Bolsillo (colchón, ahorro, meta): plata apartada que no es para el día a día. No cuenta en "Te queda" ni en el
+   * límite diario; pasarle plata baja lo que te queda y sacarla lo sube. Puede vivir dentro de otra cuenta (`parentId`,
+   * p. ej. el bolsillo "Viaje" de tu cuenta de nómina) o ser una cuenta aparte marcada como bolsillo.
+   */
+  pocket?: boolean
+  /** Cuenta dentro de la que vive el bolsillo */
+  parentId?: string
 }
 
 /**
@@ -66,6 +74,11 @@ export interface Transaction {
    * pero NO cuenta como "te pasaste" del límite diario (racha, puntaje, avisos) ni en los presupuestos.
    */
   oneOff?: boolean
+  /**
+   * Solo en la vista para gastar (spendView, nunca se guarda): plata que pasó a un bolsillo (monto +) o salió de uno
+   * (monto −). Cuenta como salida en "Te queda", no como gasto del día.
+   */
+  pocketMove?: boolean
   /** Movimiento de SMS que el usuario ya revisó (confirmó o editó) */
   reviewed?: boolean
   /**

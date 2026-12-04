@@ -18,6 +18,10 @@
  * cuenta es segura (el `ref` del SMS está emparejado, o el usuario tiene una sola cuenta de banco). Un saldo que
  * cayó en la cuenta principal por descarte no se guarda: compararía peras con manzanas.
  *
+ * Bolsillos (ahorro o colchón dentro de la misma cuenta): "guardaste $X en tu bolsillo Viaje" no es un gasto, es
+ * plata que pasa de la cuenta al bolsillo → se registra como transferencia cuenta→bolsillo (o bolsillo→cuenta si la
+ * sacaste). Si el bolsillo no existe en Racha, se crea solo con el nombre del SMS (id fijo: no se duplica).
+ *
  * Moneda distinta a la de la cuenta (compra en USD, cuenta en QAR): tasa del perfil → tasa del día (`fx`,
  * open.er-api.com, la misma fuente que la app) → si no hay ninguna, queda "por revisar" con monto 0 y el monto
  * original en `origAmount`/`origCurrency`: no cuenta hasta que el usuario escriba el monto. Nunca se pierde.
@@ -46,7 +50,7 @@ export interface IngestStore {
   /** Documentos no borrados de un tipo, con `id`. Con `since` (solo movimientos): los de esa fecha en adelante. */
   getDocs(userId: string, kind: 'profile' | 'account' | 'transaction', since?: string): Promise<Record<string, unknown>[]>
   /** Inserta si no existe. true = se insertó; false = ya había uno con ese id (aunque esté borrado). */
-  insertDocIfAbsent(userId: string, kind: 'transaction', id: string, data: Record<string, unknown>): Promise<boolean>
+  insertDocIfAbsent(userId: string, kind: 'transaction' | 'account', id: string, data: Record<string, unknown>): Promise<boolean>
   /**
    * Si hay uno con ese id que el usuario deshizo ("Deshacer la última carga": `undone: true`, no borrado), lo reemplaza.
    * true = se revivió. Los borrados nunca se reviven.
@@ -347,7 +351,9 @@ async function ingestOne(
           ex = null // sin IA disponible: el lector genérico
         }
       }
-      if (ex === 'none') return res(200, 'ignored', 'Este SMS no es un gasto ni un ingreso')
+      // Un movimiento de bolsillo puede parecerle a la IA "no es un gasto": igual se lee (es plata que se mueve)
+      if (ex === 'none' && !POCKET_RE.test(text)) return res(200, 'ignored', 'Este SMS no es un gasto ni un ingreso')
+      if (ex === 'none') ex = null
       ex ??= extractGeneric(text, mainCur)
       if (!ex) return res(200, 'ignored', 'Este SMS no es un gasto ni un ingreso')
       const amount = parseSmsAmount(ex.amountText)
@@ -440,6 +446,66 @@ async function ingestOne(
   }
   if (!(amount > 0) && !noRate) return res(200, 'ignored', 'Monto en cero')
 
+  // --- Bolsillo de la misma cuenta: transferencia cuenta ⇄ bolsillo (no es gasto ni ingreso) ---
+  const pk = !noRate && !account.pocket ? pocketSms(text, draft.type) : null
+  if (pk) {
+    const kids = accounts.filter((a) => a.pocket && a.parentId === account.id)
+    const want = slug(pk.name)
+    let pocket = kids.find((a) => slug(String(a.name ?? '')) === want) ?? (pk.named ? undefined : kids.length === 1 ? kids[0] : undefined)
+    let made = false
+    if (!pocket) {
+      const pid = `pocket_${account.id}_${want || 'bolsillo'}`
+      pocket = accounts.find((a) => a.id === pid)
+      if (!pocket) {
+        pocket = {
+          id: pid,
+          userId,
+          name: pk.name,
+          type: 'ahorro',
+          currency: accCur,
+          initialBalance: 0,
+          color: '#db2777',
+          isPrimary: false,
+          archived: false,
+          pocket: true,
+          parentId: account.id,
+          createdAt: now,
+        }
+        made = await store.insertDocIfAbsent(userId, 'account', pid, pocket)
+        if (made) accounts.push(pocket)
+      }
+    }
+    const into = pk.dir === 'in'
+    const doc: Record<string, unknown> = {
+      id,
+      userId,
+      type: 'transferencia',
+      amount: round2(amount),
+      accountId: into ? account.id : pocket.id,
+      toAccountId: into ? pocket.id : account.id,
+      toAmount: round2(amount),
+      date: draft.date,
+      note: into ? `Al bolsillo ${pocket.name}` : `Del bolsillo ${pocket.name}`,
+      createdAt: now,
+      source: 'sms',
+      ...bankInfo,
+    }
+    if (draft.currency !== accCur) {
+      doc.origAmount = draft.amount
+      doc.origCurrency = draft.currency
+    }
+    let created = await store.insertDocIfAbsent(userId, 'transaction', id, doc)
+    if (!created && opts.since && store.reviveUndone) created = await store.reviveUndone(userId, 'transaction', id, doc)
+    if (!created) return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
+    const extra = made ? ' (bolsillo nuevo en Racha)' : ''
+    return res(
+      201,
+      'created',
+      into ? `👛 ${fmt(draft.amount, draft.currency)} al bolsillo ${pocket.name}${extra}` : `👛 ${fmt(draft.amount, draft.currency)} del bolsillo ${pocket.name} a tu cuenta${extra}`,
+      id,
+    )
+  }
+
   const doc: Record<string, unknown> = {
     id,
     userId,
@@ -528,6 +594,54 @@ async function ingestOne(
   }
   if (pending) return res(201, 'pending', `📩 Por revisar: ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}. Confírmalo en Racha`, id)
   return res(201, 'created', `✓ ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}`, id)
+}
+
+/** Palabras con las que los bancos llaman a los bolsillos */
+export const POCKET_RE = /(?<![\p{L}])(bolsillos?|colch[oó]n(?:es)?|alcanc[ií]as?|cajitas?|metas? de ahorro|pockets?)(?![\p{L}])/iu
+const POCKET_OUT_RE =
+  /(?<![\p{L}])(sacaste|retiraste|retiro|retirad[oa]s?|liberaste|devolviste|desde (?:tu |el |la |su )?(?:bolsillo|colch[oó]n|alcanc[ií]a|cajita|meta|pocket)|del (?:bolsillo|colch[oó]n|pocket)|de (?:tu |la |su )(?:alcanc[ií]a|cajita|meta)|from (?:your )?pocket)(?![\p{L}])/iu
+const NAME_STOP = /^(por|con|el|la|los|las|de|del|desde|a|al|en|hoy|fue|ha|se|y|exitosamente|correctamente|desde|tu|su|valor|monto|saldo|ref|the|of|on|with|from|to|for|at|is|was)$/i
+
+/**
+ * ¿El SMS mueve plata entre la cuenta y un bolsillo? dir 'in' = a el bolsillo, 'out' = de vuelta a la cuenta.
+ * name: el nombre entre comillas o en mayúscula después de la palabra ("bolsillo Viaje"); si no trae, la palabra misma.
+ */
+export function pocketSms(text: string, type: 'gasto' | 'ingreso'): { dir: 'in' | 'out'; name: string; named: boolean } | null {
+  const m = POCKET_RE.exec(text)
+  if (!m) return null
+  const dir = POCKET_OUT_RE.test(text) || type === 'ingreso' ? 'out' : 'in'
+  const after = text.slice(m.index + m[0].length)
+  let name = ''
+  const quoted = /^\s*(?:de\s+|llamad[oa]\s+)?["“'‘]([^"”'’\n]{1,30})["”'’]/u.exec(after)
+  if (quoted) name = quoted[1].trim()
+  else {
+    const words: string[] = []
+    for (const w of after.replace(/^\s*(?:de\s+|llamad[oa]\s+)?/u, '').split(/\s+/)) {
+      const clean = w.replace(/[.,;:!?)]+$/u, '')
+      if (!clean || NAME_STOP.test(clean) || !/^[\p{Lu}\d]/u.test(clean) || /^[$€£]|^\d+([.,]\d+)*$/u.test(clean)) break
+      words.push(clean)
+      if (words.length === 3 || clean !== w) break
+    }
+    name = words.join(' ')
+  }
+  const named = !!name
+  if (!name) {
+    const word = m[0].toLowerCase().replace(/s$/, '').replace(/^colch[oó]ne$/, 'colchón')
+    name = word.charAt(0).toUpperCase() + word.slice(1)
+  }
+  // "VIAJE" → "Viaje"
+  if (name === name.toUpperCase() && /\p{L}{2}/u.test(name)) name = name.charAt(0) + name.slice(1).toLowerCase()
+  return { dir, name, named }
+}
+
+/** Nombre comparable: minúsculas, sin tildes ni símbolos */
+function slug(s: string) {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
 }
 
 const dayGap = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000

@@ -22,9 +22,13 @@ export function Accounts() {
   const active = accounts.filter((a) => !a.archived).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.createdAt - b.createdAt)
   const archived = accounts.filter((a) => a.archived)
   const total = active.reduce((s, a) => s + toMain(balances.get(a.id) ?? 0, a.id), 0)
-  // Bolsillo de ahorro (virtual): sigue en tus cuentas, pero no es para el día a día
-  const saved = savingsBalance(profile.savings)
+  // Bolsillo de ahorro (virtual) y bolsillos de verdad: siguen siendo tuyos, pero no son para el día a día
+  const inPockets = active.filter((a) => a.pocket).reduce((s, a) => s + toMain(balances.get(a.id) ?? 0, a.id), 0)
+  const saved = savingsBalance(profile.savings) + inPockets
   const available = total - saved
+  // Los bolsillos de una cuenta se ven debajo de ella (si su cuenta no está, salen solos)
+  const top = active.filter((a) => !a.parentId || !active.some((p) => p.id === a.parentId))
+  const pocketsOf = (id: string) => active.filter((a) => a.parentId === id)
   // Patrimonio neto = lo que tienes − lo que debes (en moneda principal)
   const debts = allDebts.reduce((s, d) => s + convert(d.balance, d.currency), 0)
 
@@ -54,7 +58,7 @@ export function Accounts() {
             <span className="block font-black">{money(available)}</span>
           </span>
           <span>
-            <span className="block text-[11px] font-bold text-muted uppercase">🐷 Ahorrado</span>
+            <span className="block text-[11px] font-bold text-muted uppercase">🐷 Apartado</span>
             <span className="block font-black text-good">{money(saved)}</span>
           </span>
           <span>
@@ -74,16 +78,34 @@ export function Accounts() {
       )}
 
       <div className="mt-3 flex flex-col gap-3">
-        {active.map((a, i) => (
-          <AccountCard
-            key={a.id}
-            acc={a}
-            index={i}
-            balance={balances.get(a.id) ?? 0}
-            highlighted={hoverId === a.id}
-            onHover={setHoverId}
-            onDropOn={(toId) => quickAdd({ mode: 'transferencia', fromId: a.id, toId })}
-          />
+        {top.map((a, i) => (
+          <div key={a.id}>
+            <AccountCard
+              acc={a}
+              index={i}
+              balance={balances.get(a.id) ?? 0}
+              highlighted={hoverId === a.id}
+              onHover={setHoverId}
+              onDropOn={(toId) => quickAdd({ mode: 'transferencia', fromId: a.id, toId })}
+            />
+            {pocketsOf(a.id).length > 0 && (
+              <div className="mx-3 -mt-2 overflow-hidden rounded-b-3xl bg-card pt-2">
+                {pocketsOf(a.id).map((pk) => (
+                  <button
+                    key={pk.id}
+                    type="button"
+                    data-account-id={pk.id}
+                    onClick={() => navigate(`/cuentas/${pk.id}`)}
+                    className={`flex min-h-11 w-full items-center gap-2 border-b border-white/5 px-4 py-2 text-left text-sm last:border-0 ${hoverId === pk.id ? 'bg-white/10' : ''}`}
+                  >
+                    <span>👛</span>
+                    <span className="flex-1 truncate font-bold">{pk.name}</span>
+                    <span className="font-extrabold tabular-nums">{money(balances.get(pk.id) ?? 0, { currency: pk.currency })}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         ))}
       </div>
 
@@ -222,7 +244,7 @@ function AccountCard({
           {acc.name}
         </p>
         <p className="text-xs font-semibold text-white/70">
-          {acc.isPrimary ? 'Principal · ' : ''}
+          {acc.isPrimary ? 'Principal · ' : acc.pocket ? '👛 Bolsillo · ' : ''}
           {t.label} · {currencyInfo(acc.currency).flag} {acc.currency}
         </p>
       </div>

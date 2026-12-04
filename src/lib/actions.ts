@@ -24,7 +24,9 @@ import {
   makeToMain,
   payPeriod,
   rateOf,
+  pocketIds,
   savingsDecisionId,
+  spendView,
   spentOn,
   sumItems,
 } from './finance'
@@ -395,15 +397,18 @@ export async function saveTransaction(tx: Transaction, isNew: boolean) {
   if (tx.type === 'gasto' && !tx.oneOff && tx.date === todayStr()) {
     const p = await db.profiles.get(tx.userId)
     if (p && (p.dailyLimit || p.monthlyIncome)) {
-      const all = (await db.transactions.where('userId').equals(tx.userId).toArray()).filter(isMovement)
       const accounts = await db.accounts.where('userId').equals(tx.userId).toArray()
+      // Como cuenta para gastar: lo de los bolsillos no es del día a día (ver spendView)
+      const all = spendView((await db.transactions.where('userId').equals(tx.userId).toArray()).filter(isMovement), pocketIds(accounts))
       const toMain = makeToMain(accounts, p.currency, p.rates)
       const fixed = fixedCategories(p.fixedExpenses)
       // El límite de hoy sale de lo que de verdad te quedaba al empezar el día en el periodo de pago (ver makeLimitOf)
       const limit = makeLimitOf({ profile: p, txs: all, toMain })(tx.date)
       const spent = spentOn(all, tx.date, toMain, fixed)
       // Avisamos solo al cruzar el límite, no en cada gasto posterior (y nunca por un gasto fijo)
-      if (limit !== undefined && !(tx.categoryId && fixed.has(tx.categoryId)) && spent > limit && spent - toMain(tx.amount, tx.accountId) <= limit) {
+      // Un gasto pagado desde un bolsillo no es del día a día: nunca avisa
+      const fromPocket = pocketIds(accounts).has(tx.accountId)
+      if (limit !== undefined && !fromPocket && !(tx.categoryId && fixed.has(tx.categoryId)) && spent > limit && spent - toMain(tx.amount, tx.accountId) <= limit) {
         celebrate.emit({
           kind: 'warn',
           text: p.monthlyIncome
@@ -932,4 +937,38 @@ export async function decideFreedDebt(userId: string, debtId: string, choice: 's
   await editProfile(userId, (p) =>
     p.debtPlan ? { patch: { debtPlan: { ...p.debtPlan, freed: { ...p.debtPlan.freed, [debtId]: choice } } }, result: undefined } : undefined,
   )
+}
+
+// ---------------------------------------------------------------------------
+// Bolsillos
+// ---------------------------------------------------------------------------
+
+/**
+ * Crea un bolsillo dentro de una cuenta (misma moneda). `initialBalance` = lo que ya tiene guardado: el saldo de
+ * la cuenta no cambia (tu banco ya lo muestra aparte del disponible).
+ */
+export async function createPocket(userId: string, parent: Account, name: string, initialBalance = 0) {
+  const acc: Account = {
+    id: uid(),
+    userId,
+    name: name.trim() || 'Bolsillo',
+    type: 'ahorro',
+    initialBalance: round2(Math.max(0, initialBalance)),
+    isPrimary: false,
+    currency: parent.currency,
+    color: ACCOUNT_TYPES.ahorro.color,
+    archived: false,
+    createdAt: Date.now(),
+    pocket: true,
+    parentId: parent.id,
+  }
+  await db.accounts.add(acc)
+  return acc
+}
+
+/** Marca (o desmarca) una cuenta aparte como bolsillo: su plata deja de contar para gastar. La principal no puede. */
+export async function setAccountPocket(account: Account, pocket: boolean) {
+  if (account.isPrimary && pocket) return
+  if (pocket) await db.accounts.update(account.id, { pocket: true })
+  else await db.accounts.update(account.id, { pocket: undefined, parentId: undefined })
 }

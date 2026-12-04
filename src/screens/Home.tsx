@@ -23,13 +23,13 @@ import { Flame, TIERS } from '../components/Flame'
 import { flameTier } from '../lib/streak'
 
 export function Home() {
-  const { profile, accounts, txs, balances, toMain, fixedCats, limitOf } = useData()
+  const { profile, accounts, txs, spendTxs, balances, toMain, fixedCats, limitOf } = useData()
   const navigate = useNavigate()
   const quickAdd = useQuickAdd()
   const [streakOpen, setStreakOpen] = useState(false)
 
   const { streak, look, level: lvl } = useData()
-  const spentToday = spentOn(txs, todayStr(), toMain, fixedCats)
+  const spentToday = spentOn(spendTxs, todayStr(), toMain, fixedCats)
   // Con ingreso mensual, el límite de hoy se ajusta solo: sube si gastaste menos los días anteriores y baja si te pasaste
   const todayLimit = limitOf(todayStr())
   const hour = new Date().getHours()

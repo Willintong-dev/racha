@@ -68,7 +68,7 @@ export function AccountDetail() {
         </p>
       </motion.div>
 
-      <div className="no-scrollbar -mx-4 mt-4 flex gap-2 overflow-x-auto px-4">
+      <div className="mt-4 flex flex-wrap gap-2">
         <Action onClick={() => quickAdd({ mode: 'transferencia', fromId: acc.id })}>🔁 Transferir</Action>
         <Action onClick={() => setAdjustOpen(true)}>⚖️ Ajustar saldo</Action>
         {!acc.isPrimary && !acc.archived && !acc.pocket && <Action onClick={makePrimary}>★ Hacer principal</Action>}

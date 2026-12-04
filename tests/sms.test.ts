@@ -118,7 +118,7 @@ if (cp.kind === 'checkpoint') {
   ok(cp.sms.dedupKey === (recognizeBankSms(OWN_TRANSFER.replace(/\n/g, ' '), OWNER) as { sms: { dedupKey: string } }).sms.dedupKey, 'punto de control: clave estable')
 }
 const unknownOwner = parseBankSms(OWN_TRANSFER)
-ok(unknownOwner?.type === 'gasto', 'sin nombre del titular configurado: el traspaso se ve como gasto (por eso el onboarding lo pide)')
+ok(unknownOwner === null, 'sin nombre del titular: igual es entre tus cuentas (trae el saldo de la otra cuenta)')
 
 // --- Rechazos y basura ---
 ok(parseBankSms(DECLINED, OWNER) === null, 'compra rechazada: se omite')

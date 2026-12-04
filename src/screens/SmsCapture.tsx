@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { routeName } from '../components/OwnRouteAsk'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Check, Copy, Plus, Trash2 } from 'lucide-react'
 import { useData } from '../lib/data'
@@ -322,6 +323,44 @@ export function SmsCapture() {
             <Check size={20} />
           </button>
         </div>
+      </Section>
+
+      <Section
+        title="Plata entre tus cuentas"
+        sub="Lo que me dijiste cuando moviste plata entre tus cuentas del banco. Borra una para que te vuelva a preguntar."
+      >
+        {Object.keys(sms.ownRoutes ?? {}).length === 0 ? (
+          <p className="text-sm text-muted">Todavía nada: la primera vez que muevas plata entre tus cuentas te pregunto a dónde fue.</p>
+        ) : (
+          <div className="overflow-hidden rounded-2xl bg-card2">
+            {Object.entries(sms.ownRoutes ?? {}).map(([key, target]) => {
+              const [from, to] = key.split('>')
+              const pocket = accounts.find((a) => a.id === target)
+              return (
+                <div key={key} className="flex items-center gap-2 border-b border-line px-3 py-2 text-sm last:border-0">
+                  <span className="min-w-0 flex-1">
+                    <b>
+                      {routeName(from)} ⇄ {routeName(to)}
+                    </b>
+                    <span className="block text-muted">{target === 'gastar' ? '🏦 Sigue para gastar' : pocket ? `👛 Bolsillo ${pocket.name}` : 'Bolsillo borrado: vuelve a preguntar'}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = { ...sms.ownRoutes }
+                      delete next[key]
+                      void saveSmsSettings(userId, { ownRoutes: next })
+                    }}
+                    className="p-2 text-muted"
+                    aria-label={`Olvidar ${routeName(from)} → ${routeName(to)}`}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </Section>
 
       <Section

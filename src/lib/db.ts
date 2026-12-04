@@ -100,6 +100,11 @@ export interface Transaction {
    * Queda "por revisar" y "Todo bien" no lo confirma: hay que decir si es el mismo (✕) o es otro (abrirlo y guardar).
    */
   dupOf?: string
+  /**
+   * SMS de plata entre tus cuentas del banco cuya ruta Racha aún no conoce ('current' | 'savings' | 'saver'): queda
+   * por revisar con la pregunta "¿A dónde fue esta plata?" (ver resolveOwnRoute).
+   */
+  ownRoute?: { from: string; to: string }
   /** Este movimiento (anotado a mano) ya tuvo su SMS repetido y lo descartaste: no vuelve a servir de gemelo (ingest-sms) */
   smsMatched?: boolean
 }
@@ -236,6 +241,11 @@ export interface SmsCaptureSettings {
   merchantCategories?: Record<string, string>
   /** Formatos de otros bancos aprendidos al confirmar un SMS "por revisar" (los usa ingest-sms) */
   templates?: SmsTemplate[]
+  /**
+   * Plata entre tus cuentas del banco, aprendida al preguntarte "¿A dónde fue?": "current>saver" → id del bolsillo
+   * (o 'gastar' = sigue siendo plata para gastar). La ruta al revés saca del mismo bolsillo. La usa ingest-sms.
+   */
+  ownRoutes?: Record<string, string>
 }
 
 export interface Debt {

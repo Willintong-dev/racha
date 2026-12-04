@@ -42,6 +42,11 @@ export interface SmsCaptureSettings {
   merchantCategories?: Record<string, string>
   /** Formatos de otros bancos aprendidos al confirmar un SMS "por revisar" */
   templates?: SmsTemplate[]
+  /**
+   * Plata entre tus cuentas del banco, aprendida al preguntarte: "current>saver" → id del bolsillo al que va (o
+   * 'gastar' = sigue siendo plata para gastar, no se mueve nada en Racha). La ruta al revés saca del mismo bolsillo.
+   */
+  ownRoutes?: Record<string, string>
 }
 
 export interface IngestStore {
@@ -166,6 +171,8 @@ interface Draft {
   bankKind?: BankKind
   /** Plata entre tus cuentas: solo se guardan los saldos (punto de control) */
   checkpoint?: boolean
+  /** Plata entre tus cuentas: de qué cuenta del banco a cuál (ver ParsedSms.route) */
+  route?: { from: string; to: string }
   dedupKey: string
 }
 
@@ -321,6 +328,7 @@ async function ingestOne(
       balanceCurrency: p.balanceCurrency,
       bankKind: p.bankKind,
       checkpoint: known.kind === 'checkpoint',
+      route: p.route,
       dedupKey: p.dedupKey,
     }
   } else {
@@ -402,25 +410,21 @@ async function ingestOne(
 
   // --- Plata entre tus cuentas: punto de control (monto 0, sin efecto en saldos) ---
   if (draft.checkpoint) {
-    // Si en Racha tienes la otra cuenta (la de ahorro), la plata también se mueve: transferencia entre las dos
-    const move = ownMove(draft, account, accounts, accCur)
-    const saveMove = async () => {
-      if (!move) return false
-      const from = new Date(Date.parse(draft.date) - 86_400_000).toISOString().slice(0, 10)
-      const to = new Date(Date.parse(draft.date) + 86_400_000).toISOString().slice(0, 10)
-      // Ya está (a mano o por otro SMS del mismo traspaso): no se mueve dos veces
-      const same = (await store.getDocs(userId, 'transaction', from)).some(
-        (t) => t.type === 'transferencia' && !t.undone && String(t.date) <= to && t.accountId === move.from.id && t.toAccountId === move.to.id && Math.abs(Number(t.amount) - draft.amount) < 0.01,
-      )
-      if (same) return false
+    // ¿Esta plata entra o sale de un bolsillo? Lo que aprendió de la ruta; si no la conoce, te pregunta
+    const route = draft.route && draft.currency === accCur ? draft.route : undefined
+    const saveMove = async (): Promise<IngestResult | null> => {
+      if (!route) return null
+      const key = `${route.from}>${route.to}`
+      const rules = settings.ownRoutes ?? {}
+      const rule = rules[key] ?? rules[`${route.to}>${route.from}`]
+      if (rule === 'gastar') return null
+      const pocket = rule ? accounts.find((a) => a.id === rule) : undefined
       const mid = `${id}_mv`
-      const mdoc: Record<string, unknown> = {
+      const base: Record<string, unknown> = {
         id: mid,
         userId,
         type: 'transferencia',
         amount: round2(draft.amount),
-        accountId: move.from.id,
-        toAccountId: move.to.id,
         toAmount: round2(draft.amount),
         date: draft.date,
         note: 'Entre tus cuentas',
@@ -428,16 +432,25 @@ async function ingestOne(
         createdAt: now - 1,
         source: 'sms',
       }
-      if (draft.time) mdoc.time = draft.time
-      return store.insertDocIfAbsent(userId, 'transaction', mid, mdoc)
+      if (draft.time) base.time = draft.time
+      if (!pocket) {
+        // Primera vez (o el bolsillo ya no existe): por revisar, con la pregunta "¿A dónde fue esta plata?"
+        const ask = { ...base, accountId: account.id, pending: true, ownRoute: route }
+        if (!(await store.insertDocIfAbsent(userId, 'transaction', mid, ask))) return null
+        return res(201, 'pending', `📩 ¿A dónde fue? ${fmt(draft.amount, draft.currency)} · ${routeName(route.from)} → ${routeName(route.to)}. Elígelo en Racha`, mid)
+      }
+      // Ruta aprendida: hacia la cuenta más de ahorro entra al bolsillo; al revés, sale del bolsillo
+      const into = intoPocket(route)
+      const doc = { ...base, accountId: into ? account.id : pocket.id, toAccountId: into ? pocket.id : account.id }
+      if (!(await store.insertDocIfAbsent(userId, 'transaction', mid, doc))) return null
+      return res(
+        201,
+        'created',
+        into ? `🔁 ${fmt(draft.amount, draft.currency)} al bolsillo ${String(pocket.name)}` : `🔁 ${fmt(draft.amount, draft.currency)} del bolsillo ${String(pocket.name)} a ${String(account.name)}`,
+        mid,
+      )
     }
-    const moved = (m: boolean) =>
-      m && move ? `🔁 ${fmt(draft.amount, draft.currency)} de ${String(move.from.name)} a ${String(move.to.name)}` : ''
-    if (!bankInfo.bankBalances) {
-      const m = await saveMove()
-      if (m) return res(201, 'created', moved(m), `${id}_mv`)
-      return res(200, 'ignored', 'Movimiento entre tus cuentas: no es gasto ni ingreso')
-    }
+    if (!bankInfo.bankBalances) return (await saveMove()) ?? res(200, 'ignored', 'Movimiento entre tus cuentas: no es gasto ni ingreso')
     const doc: Record<string, unknown> = {
       id,
       userId,
@@ -455,8 +468,8 @@ async function ingestOne(
     // En bloque: un saldo del banco de una carga deshecha vuelve a entrar (si no, se pierde para siempre)
     if (!created && opts.since && store.reviveUndone) created = await store.reviveUndone(userId, 'transaction', id, doc)
     if (!created) return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
-    const m = await saveMove()
-    if (m) return res(201, 'created', moved(m), id)
+    const moved = await saveMove()
+    if (moved) return moved
     return res(200, 'ignored', 'Movimiento entre tus cuentas: Racha guardó el saldo del banco', id)
   }
 
@@ -633,31 +646,12 @@ async function ingestOne(
   return res(201, 'created', `✓ ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}`, id)
 }
 
-/**
- * Plata entre tu cuenta corriente y tu cuenta de ahorro del mismo banco: ¿cuáles son en Racha y hacia dónde va?
- * La de ahorro es la única cuenta de tipo ahorro (o bolsillo aparte) en esa moneda; si no hay una sola, null
- * (Racha solo guarda los saldos, como antes).
- */
-function ownMove(draft: Draft, account: Record<string, unknown>, accounts: Record<string, unknown>[], cur: string) {
-  if (!draft.bankKind || draft.currency !== cur) return null
-  const isSav = (a: Record<string, unknown>) => a.type === 'ahorro' || a.pocket === true
-  const usable = (a: Record<string, unknown>) => a.id !== account.id && a.type !== 'efectivo' && !a.parentId && String(a.currency ?? cur) === cur
-  let sav: Record<string, unknown> | undefined
-  let curAcc: Record<string, unknown> | undefined
-  if (isSav(account)) {
-    const others = accounts.filter((a) => usable(a) && !isSav(a))
-    sav = account
-    curAcc = others.length === 1 ? others[0] : undefined
-  } else {
-    const others = accounts.filter((a) => usable(a) && isSav(a))
-    curAcc = account
-    sav = others.length === 1 ? others[0] : undefined
-  }
-  if (!sav || !curAcc) return null
-  // Debitada la corriente (o acreditada la de ahorro) → corriente → ahorro
-  const toSaving = (draft.bankKind === 'current') === (draft.type === 'gasto')
-  return toSaving ? { from: curAcc, to: sav } : { from: sav, to: curAcc }
-}
+/** ¿La plata va hacia la cuenta "más de ahorro" (Current < Savings < Regular Saver)? Entonces entra al bolsillo. */
+const SAVING_RANK: Record<string, number> = { current: 0, savings: 1, saver: 2 }
+export const intoPocket = (r: { from: string; to: string }) => (SAVING_RANK[r.to] ?? 0) > (SAVING_RANK[r.from] ?? 0)
+
+/** Nombre de una cuenta del banco en una ruta (ver ParsedSms.route) */
+export const routeName = (l: string) => (l === 'saver' ? 'Regular Saver' : l === 'savings' ? 'Savings' : l === 'current' ? 'Current' : l)
 
 /** Palabras con las que los bancos llaman a los bolsillos */
 export const POCKET_RE = /(?<![\p{L}])(bolsillos?|colch[oó]n(?:es)?|alcanc[ií]as?|cajitas?|metas? de ahorro|pockets?)(?![\p{L}])/iu

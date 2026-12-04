@@ -63,6 +63,11 @@ export interface ParsedSms {
   parser: string
   /** Clave para no registrar dos veces el mismo movimiento */
   dedupKey: string
+  /**
+   * Plata entre tus cuentas del banco: de qué cuenta a cuál ('current' | 'savings' | 'saver'). Sale de la cuenta del
+   * SMS y del otro saldo que trae. Con esto ingest-sms aplica lo que aprendió para esa ruta (o pregunta).
+   */
+  route?: { from: string; to: string }
 }
 
 export interface ParseOpts {
@@ -148,6 +153,9 @@ const norm = (s: string) =>
 // "Regular Saver" (cuenta de ahorro de CBQ) cuenta como ahorro
 const kindOf = (s: string): AccountKind => (/^(sav|reg)/i.test(s) ? 'saving' : /^cur/i.test(s) ? 'current' : 'card')
 
+/** Cuenta del banco para las rutas entre tus cuentas: "Regular Saver" es distinta de "Saving(s)" */
+const routeLabel = (s: string) => (/saver/i.test(s) ? 'saver' : /^sav/i.test(s) ? 'savings' : 'current')
+
 /** Cuenta del banco de un tipo de cuenta del SMS: la tarjeta débito descuenta de la corriente */
 export const bankKindOf = (k: AccountKind): BankKind => (k === 'saving' ? 'saving' : 'current')
 
@@ -158,7 +166,7 @@ export const bankKindOf = (k: AccountKind): BankKind => (k === 'saving' ? 'savin
 function readBalances(text: string, fallback: BankKind): Pick<ParsedSms, 'balances' | 'balanceCurrency'> {
   const balances: Partial<Record<BankKind, number>> = {}
   let currency: string | undefined
-  for (const m of text.matchAll(/(Current|Savings?|(?:Regular\s+)?Saver)\s+Acc(?:ount)?\s+Bal(?:ance)?:?\s*([A-Z]{3})\s*([\d.,]+)/gi)) {
+  for (const m of text.matchAll(/(Current|Savings?)\s+Acc(?:ount)?\s+Bal(?:ance)?:?\s*([A-Z]{3})\s*([\d.,]+)/gi)) {
     const v = parseSmsAmount(m[3])
     if (Number.isFinite(v)) {
       balances[bankKindOf(kindOf(m[1]))] = v
@@ -245,8 +253,11 @@ const PARSERS: Parser[] = [
     name: 'account-movement',
     re: new RegExp(String.raw`(Current|Savings?|(?:Regular\s+)?Saver)\s+Acc(?:ount)?\s+x*(\d{4,})\s+(credited|debited)\s+with\s+([A-Z]{3})\s*([\d.,]+)\s+for\s+([\s\S]+?)\s+ref\s+([\s\S]+?)\s+at\s+(\d{1,2}:\d{2}),?\s+` + DATE, 'i'),
     map(m, text, owners) {
-      // Plata movida entre tus propias cuentas: no es gasto ni ingreso → punto de control (solo sus saldos)
-      const own = owners.includes(norm(m[7]))
+      // Plata movida entre tus propias cuentas: no es gasto ni ingreso → punto de control (solo sus saldos).
+      // Se sabe por tu nombre, o porque el SMS trae el saldo de otra cuenta tuya (una transferencia a otra persona trae uno solo).
+      const self = routeLabel(m[1])
+      const other = [...text.matchAll(/(Current|Savings?|(?:Regular\s+)?Saver)\s+Acc(?:ount)?\s+Bal/gi)].map((b) => routeLabel(b[1])).find((l) => l !== self)
+      const own = owners.includes(norm(m[7])) || !!other
       const date = parseSmsDate(m[9])
       const amount = parseSmsAmount(m[5])
       if (!date || !(amount > 0)) return null
@@ -268,9 +279,11 @@ const PARSERS: Parser[] = [
             : `${purpose} · ${counterparty}`,
         date,
         time: m[8].padStart(5, '0'),
-        bankKind: bankKindOf(kind),
+        // Regular Saver no es ni la corriente ni la de ahorro de los saldos
+        bankKind: self === 'saver' ? undefined : bankKindOf(kind),
         ...readBalances(text, bankKindOf(kind)),
         ...(own ? { own: true } : {}),
+        ...(own && other ? { route: credited ? { from: other, to: self } : { from: self, to: other } } : {}),
       }
     },
   },

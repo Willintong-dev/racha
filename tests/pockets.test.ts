@@ -6,7 +6,7 @@
 import 'fake-indexeddb/auto'
 import { db, type Account, type Transaction } from '../src/lib/db'
 import { computeBalances, monthBalance, pocketIds, spendView, variableByDay } from '../src/lib/finance'
-import { createPocket, setAccountPocket } from '../src/lib/actions'
+import { createPocket, resolveOwnRoute, setAccountPocket } from '../src/lib/actions'
 
 let failures = 0
 const ok = (c: boolean, m: string) => {
@@ -84,6 +84,31 @@ async function main() {
   ok((await db.accounts.get('ah'))!.pocket === true, 'una cuenta aparte se marca como bolsillo')
   await setAccountPocket((await db.accounts.get('ah'))!, false)
   ok(!(await db.accounts.get('ah'))!.pocket, 'y se desmarca')
+
+  // "¿A dónde fue esta plata?": se aprende la ruta y se aplica a los que esperaban
+  {
+    const U2 = 'user-route'
+    const cbq = acc({ id: 'cbq', userId: U2, currency: 'QAR' })
+    await db.accounts.put(cbq)
+    await db.profiles.put({ userId: U2, name: 'Ana', avatar: 0, xp: 0, currency: 'QAR', onboarded: true })
+    const ask = (id: string, from: string, to: string, amount: number): Transaction => ({
+      id, userId: U2, type: 'transferencia', amount, toAmount: amount, accountId: 'cbq', date: '2026-12-04', createdAt: 1, source: 'sms', pending: true, ownRoute: { from, to },
+    })
+    await db.transactions.bulkPut([ask('a1', 'current', 'saver', 10), ask('a2', 'current', 'saver', 20), ask('a3', 'saver', 'current', 5), ask('a4', 'savings', 'current', 500)])
+    const r = await resolveOwnRoute(U2, (await db.transactions.get('a1'))!, { nuevo: 'Regular Saver' })
+    const pk = (await db.accounts.get(r!.target))!
+    ok(pk.pocket === true && pk.parentId === 'cbq' && pk.name === 'Regular Saver' && pk.currency === 'QAR', 'nuevo bolsillo dentro de Commercial Bank')
+    ok((await db.profiles.get(U2))!.smsCapture?.ownRoutes?.['current>saver'] === pk.id, 'aprende la ruta Current → Regular Saver')
+    const [a1, a2, a3, a4] = await Promise.all(['a1', 'a2', 'a3', 'a4'].map((i) => db.transactions.get(i)))
+    ok(!a1!.pending && !a1!.ownRoute && a1!.accountId === 'cbq' && a1!.toAccountId === pk.id, 'el que preguntó: Commercial Bank → bolsillo')
+    ok(!a2!.pending && a2!.toAccountId === pk.id, 'el otro con la misma ruta también')
+    ok(!a3!.pending && a3!.accountId === pk.id && a3!.toAccountId === 'cbq', 'el de la ruta al revés sale del bolsillo')
+    ok(a4!.pending === true, 'otra ruta (la nómina) sigue esperando')
+    await resolveOwnRoute(U2, a4!, 'gastar')
+    ok(!(await db.transactions.get('a4')) && (await db.profiles.get(U2))!.smsCapture?.ownRoutes?.['savings>current'] === 'gastar', '"sigue para gastar": se borra y se aprende')
+    const bal = computeBalances([cbq, pk], (await db.transactions.where('userId').equals(U2).toArray()).filter((t) => !t.pending))
+    ok(bal.get('cbq') === -25 && bal.get(pk.id) === 25, `saldos: 10 + 20 − 5 al bolsillo (${bal.get('cbq')} / ${bal.get(pk.id)})`)
+  }
 
   if (failures) {
     console.log(`${failures} FALLARON`)

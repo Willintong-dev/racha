@@ -212,6 +212,8 @@ export async function markReviewed(userId: string, ids: string[]) {
         // Leído por la IA o el lector genérico (banco nuevo): puede ser publicidad con un monto ("QAR 450,000 up for
         // grabs"). Se confirma uno por uno, abriéndolo; "Todo bien" no lo confirma en bloque.
         if (t.smsText || t.smsExtraction) continue
+        // Plata entre tus cuentas: hay que decir a dónde fue
+        if (t.ownRoute) continue
         // "Por revisar" confirmado tal cual: ahora sí cuenta
         await db.transactions.put(confirmedCopy(t))
         confirmed.push(t)
@@ -971,4 +973,51 @@ export async function setAccountPocket(account: Account, pocket: boolean) {
   if (account.isPrimary && pocket) return
   if (pocket) await db.accounts.update(account.id, { pocket: true })
   else await db.accounts.update(account.id, { pocket: undefined, parentId: undefined })
+}
+
+/** ¿Hacia la cuenta más de ahorro (Current < Savings < Regular Saver)? Entra al bolsillo (igual que en ingest-sms). */
+const SAVING_RANK: Record<string, number> = { current: 0, savings: 1, saver: 2 }
+export const intoPocket = (r: { from: string; to: string }) => (SAVING_RANK[r.to] ?? 0) > (SAVING_RANK[r.from] ?? 0)
+
+/** Ruta de un traspaso entre tus cuentas del banco, como la guarda smsCapture.ownRoutes */
+export const routeKey = (r: { from: string; to: string }) => `${r.from}>${r.to}`
+
+/**
+ * Respuesta a "¿A dónde fue esta plata?" de un traspaso entre tus cuentas del banco: 'gastar' (sigue siendo plata
+ * para gastar: no se mueve nada), el id de un bolsillo, o { nuevo: nombre } para crear uno dentro de la cuenta.
+ * Se aprende para esa ruta (y la ruta al revés sale del mismo bolsillo), y se aplica a los demás que esperaban
+ * con la misma ruta.
+ */
+export async function resolveOwnRoute(userId: string, tx: Transaction, choice: 'gastar' | string | { nuevo: string }) {
+  if (!tx.ownRoute) return
+  const key = routeKey(tx.ownRoute)
+  const backKey = routeKey({ from: tx.ownRoute.to, to: tx.ownRoute.from })
+  let target: string
+  if (typeof choice === 'object') {
+    const parent = await db.accounts.get(tx.accountId)
+    if (!parent) return
+    target = (await createPocket(userId, parent, choice.nuevo)).id
+  } else target = choice
+  await editProfile(userId, (p) => {
+    const ownRoutes = { ...p.smsCapture?.ownRoutes, [key]: target }
+    delete ownRoutes[backKey]
+    return { patch: { smsCapture: { ...p.smsCapture, ownRoutes } }, result: true }
+  })
+  const waiting = (await db.transactions.where('userId').equals(userId).toArray()).filter(
+    (t) => t.pending && t.ownRoute && (routeKey(t.ownRoute) === key || routeKey(t.ownRoute) === backKey),
+  )
+  await db.transaction('rw', db.transactions, async () => {
+    for (const t of waiting) {
+      if (target === 'gastar') {
+        await db.transactions.delete(t.id)
+        continue
+      }
+      const into = intoPocket(t.ownRoute!)
+      const done: Transaction = { ...t, accountId: into ? t.accountId : target, toAccountId: into ? target : t.accountId, toAmount: t.toAmount ?? t.amount, reviewed: true }
+      delete done.pending
+      delete done.ownRoute
+      await db.transactions.put(done)
+    }
+  })
+  return { target, count: waiting.length }
 }

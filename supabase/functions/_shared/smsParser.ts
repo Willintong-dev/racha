@@ -145,7 +145,8 @@ export function cleanName(raw: string) {
 const norm = (s: string) =>
   s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim()
 
-const kindOf = (s: string): AccountKind => (/^sav/i.test(s) ? 'saving' : /^cur/i.test(s) ? 'current' : 'card')
+// "Regular Saver" (cuenta de ahorro de CBQ) cuenta como ahorro
+const kindOf = (s: string): AccountKind => (/^(sav|reg)/i.test(s) ? 'saving' : /^cur/i.test(s) ? 'current' : 'card')
 
 /** Cuenta del banco de un tipo de cuenta del SMS: la tarjeta débito descuenta de la corriente */
 export const bankKindOf = (k: AccountKind): BankKind => (k === 'saving' ? 'saving' : 'current')
@@ -157,7 +158,7 @@ export const bankKindOf = (k: AccountKind): BankKind => (k === 'saving' ? 'savin
 function readBalances(text: string, fallback: BankKind): Pick<ParsedSms, 'balances' | 'balanceCurrency'> {
   const balances: Partial<Record<BankKind, number>> = {}
   let currency: string | undefined
-  for (const m of text.matchAll(/(Current|Savings?)\s+Acc(?:ount)?\s+Bal(?:ance)?:?\s*([A-Z]{3})\s*([\d.,]+)/gi)) {
+  for (const m of text.matchAll(/(Current|Savings?|(?:Regular\s+)?Saver)\s+Acc(?:ount)?\s+Bal(?:ance)?:?\s*([A-Z]{3})\s*([\d.,]+)/gi)) {
     const v = parseSmsAmount(m[3])
     if (Number.isFinite(v)) {
       balances[bankKindOf(kindOf(m[1]))] = v
@@ -242,7 +243,7 @@ const PARSERS: Parser[] = [
     // Current Acc xxx40113001 credited with QAR 75.00 for Transfer Credit ref NOMBRE at 23:24, 29-Nov-26 ...
     // Saving Acc xxx40113101 debited with QAR 14,500.00 for Transfer ref NOMBRE at 17:56, 25-Nov-26 ...
     name: 'account-movement',
-    re: new RegExp(String.raw`(Current|Savings?)\s+Acc(?:ount)?\s+x*(\d{4,})\s+(credited|debited)\s+with\s+([A-Z]{3})\s*([\d.,]+)\s+for\s+([\s\S]+?)\s+ref\s+([\s\S]+?)\s+at\s+(\d{1,2}:\d{2}),?\s+` + DATE, 'i'),
+    re: new RegExp(String.raw`(Current|Savings?|(?:Regular\s+)?Saver)\s+Acc(?:ount)?\s+x*(\d{4,})\s+(credited|debited)\s+with\s+([A-Z]{3})\s*([\d.,]+)\s+for\s+([\s\S]+?)\s+ref\s+([\s\S]+?)\s+at\s+(\d{1,2}:\d{2}),?\s+` + DATE, 'i'),
     map(m, text, owners) {
       // Plata movida entre tus propias cuentas: no es gasto ni ingreso → punto de control (solo sus saldos)
       const own = owners.includes(norm(m[7]))

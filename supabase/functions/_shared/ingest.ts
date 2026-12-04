@@ -402,7 +402,42 @@ async function ingestOne(
 
   // --- Plata entre tus cuentas: punto de control (monto 0, sin efecto en saldos) ---
   if (draft.checkpoint) {
-    if (!bankInfo.bankBalances) return res(200, 'ignored', 'Movimiento entre tus cuentas: no es gasto ni ingreso')
+    // Si en Racha tienes la otra cuenta (la de ahorro), la plata también se mueve: transferencia entre las dos
+    const move = ownMove(draft, account, accounts, accCur)
+    const saveMove = async () => {
+      if (!move) return false
+      const from = new Date(Date.parse(draft.date) - 86_400_000).toISOString().slice(0, 10)
+      const to = new Date(Date.parse(draft.date) + 86_400_000).toISOString().slice(0, 10)
+      // Ya está (a mano o por otro SMS del mismo traspaso): no se mueve dos veces
+      const same = (await store.getDocs(userId, 'transaction', from)).some(
+        (t) => t.type === 'transferencia' && !t.undone && String(t.date) <= to && t.accountId === move.from.id && t.toAccountId === move.to.id && Math.abs(Number(t.amount) - draft.amount) < 0.01,
+      )
+      if (same) return false
+      const mid = `${id}_mv`
+      const mdoc: Record<string, unknown> = {
+        id: mid,
+        userId,
+        type: 'transferencia',
+        amount: round2(draft.amount),
+        accountId: move.from.id,
+        toAccountId: move.to.id,
+        toAmount: round2(draft.amount),
+        date: draft.date,
+        note: 'Entre tus cuentas',
+        // Un instante antes del punto de control: el saldo del banco ya incluye este traspaso
+        createdAt: now - 1,
+        source: 'sms',
+      }
+      if (draft.time) mdoc.time = draft.time
+      return store.insertDocIfAbsent(userId, 'transaction', mid, mdoc)
+    }
+    const moved = (m: boolean) =>
+      m && move ? `🔁 ${fmt(draft.amount, draft.currency)} de ${String(move.from.name)} a ${String(move.to.name)}` : ''
+    if (!bankInfo.bankBalances) {
+      const m = await saveMove()
+      if (m) return res(201, 'created', moved(m), `${id}_mv`)
+      return res(200, 'ignored', 'Movimiento entre tus cuentas: no es gasto ni ingreso')
+    }
     const doc: Record<string, unknown> = {
       id,
       userId,
@@ -420,6 +455,8 @@ async function ingestOne(
     // En bloque: un saldo del banco de una carga deshecha vuelve a entrar (si no, se pierde para siempre)
     if (!created && opts.since && store.reviveUndone) created = await store.reviveUndone(userId, 'transaction', id, doc)
     if (!created) return res(200, 'duplicate', 'Este SMS ya estaba registrado', id)
+    const m = await saveMove()
+    if (m) return res(201, 'created', moved(m), id)
     return res(200, 'ignored', 'Movimiento entre tus cuentas: Racha guardó el saldo del banco', id)
   }
 
@@ -594,6 +631,32 @@ async function ingestOne(
   }
   if (pending) return res(201, 'pending', `📩 Por revisar: ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}. Confírmalo en Racha`, id)
   return res(201, 'created', `✓ ${what} ${fmt(draft.amount, draft.currency)} · ${draft.note}`, id)
+}
+
+/**
+ * Plata entre tu cuenta corriente y tu cuenta de ahorro del mismo banco: ¿cuáles son en Racha y hacia dónde va?
+ * La de ahorro es la única cuenta de tipo ahorro (o bolsillo aparte) en esa moneda; si no hay una sola, null
+ * (Racha solo guarda los saldos, como antes).
+ */
+function ownMove(draft: Draft, account: Record<string, unknown>, accounts: Record<string, unknown>[], cur: string) {
+  if (!draft.bankKind || draft.currency !== cur) return null
+  const isSav = (a: Record<string, unknown>) => a.type === 'ahorro' || a.pocket === true
+  const usable = (a: Record<string, unknown>) => a.id !== account.id && a.type !== 'efectivo' && !a.parentId && String(a.currency ?? cur) === cur
+  let sav: Record<string, unknown> | undefined
+  let curAcc: Record<string, unknown> | undefined
+  if (isSav(account)) {
+    const others = accounts.filter((a) => usable(a) && !isSav(a))
+    sav = account
+    curAcc = others.length === 1 ? others[0] : undefined
+  } else {
+    const others = accounts.filter((a) => usable(a) && isSav(a))
+    curAcc = account
+    sav = others.length === 1 ? others[0] : undefined
+  }
+  if (!sav || !curAcc) return null
+  // Debitada la corriente (o acreditada la de ahorro) → corriente → ahorro
+  const toSaving = (draft.bankKind === 'current') === (draft.type === 'gasto')
+  return toSaving ? { from: curAcc, to: sav } : { from: sav, to: curAcc }
 }
 
 /** Palabras con las que los bancos llaman a los bolsillos */

@@ -567,5 +567,39 @@ const copAccounts = [{ id: 'bc', userId: UID, name: 'Bancolombia', currency: 'CO
   const r4 = await ingest({ token: TOKEN, text: 'Moviste $5.000 a tu bolsillo el 04/12/2026' }, s2, NOW)
   ok(s2.get(r4.body.id!)?.toAccountId === 'em' && [...s2.docs.keys()].filter((k) => k.includes('|account|')).length === 2, `sin nombre y un solo bolsillo: va a ese (${r4.body.message})`)
 }
+// --- Traspaso a tu cuenta de ahorro (Regular Saver): se mueve la plata en Racha, no es gasto ---
+{
+  const SAVER = 'Current Acc xxx99993001 debited with QAR 10.00\nfor Transfer\nref ANA PEREZ GOMEZ at 15:36, 04-Dec-26\nCurrent Acc Bal: QAR 1,363.43,\nRegular Saver Acc Bal: QAR 2,010.50'
+  const accs = [
+    { id: 'cbq', userId: UID, name: 'Commercial Bank', type: 'banco', currency: 'QAR', isPrimary: true, archived: false },
+    { id: 'aho', userId: UID, name: 'Ahorros', type: 'ahorro', currency: 'QAR', isPrimary: false, archived: false },
+  ]
+  const prof = { userId: UID, currency: 'QAR', smsCapture: { enabled: true, ownerNames: ['Ana Perez Gomez'], accounts: { '3001': 'cbq' } } }
+  const s = await makeStore({ profile: prof, accounts: accs })
+  const r = await ingest({ token: TOKEN, text: SAVER }, s, NOW)
+  const cp = s.get(r.body.id!)
+  const mv = s.get(`${r.body.id}_mv`)
+  ok(r.body.status === 'created' && r.body.message === '🔁 QAR 10.00 de Commercial Bank a Ahorros', `mensaje: ${r.body.message}`)
+  ok(cp?.checkpoint === true && JSON.stringify(cp.bankBalances) === '{"current":1363.43,"saving":2010.5}', `punto de control con el saldo de Regular Saver (${JSON.stringify(cp?.bankBalances)})`)
+  ok(mv?.type === 'transferencia' && mv.accountId === 'cbq' && mv.toAccountId === 'aho' && mv.amount === 10 && mv.toAmount === 10 && (mv.createdAt as number) < (cp?.createdAt as number), `transferencia Commercial Bank → Ahorros (${JSON.stringify(mv)})`)
+  ok(![...s.docs.values()].some((d) => d.data.type === 'gasto'), 'no queda ningún gasto')
+  const again = await ingest({ token: TOKEN, text: SAVER }, s, NOW + 1000)
+  ok(again.body.status === 'duplicate' && [...s.docs.values()].filter((d) => d.data.type === 'transferencia').length === 1, 'mismo SMS otra vez: no se mueve dos veces')
+
+  // De vuelta: la de ahorro debitada → Ahorros → Commercial Bank
+  const BACK = 'Saving Acc xxx99993101 debited with QAR 5.00\nfor Transfer\nref ANA PEREZ GOMEZ at 16:00, 04-Dec-26\nSaving Acc Bal: QAR 2,005.50,\nCurrent Acc Bal: QAR 1,368.43'
+  const b = await ingest({ token: TOKEN, text: BACK }, s, NOW)
+  const bmv = [...s.docs.values()].map((d) => d.data).find((d) => d.type === 'transferencia' && d.amount === 5)
+  ok(bmv?.accountId === 'aho' && bmv.toAccountId === 'cbq', `de la de ahorro a la corriente (${b.body.message})`)
+
+  // Sin cuenta de ahorro en Racha: como antes, solo el punto de control
+  const s2 = await makeStore({ profile: prof, accounts: [accs[0]] })
+  const r2 = await ingest({ token: TOKEN, text: SAVER }, s2, NOW)
+  ok(r2.body.status === 'ignored' && ![...s2.docs.values()].some((d) => d.data.type === 'transferencia'), 'sin cuenta de ahorro: solo guarda el saldo')
+  // Sin tu nombre guardado: sigue siendo una transferencia a otra persona (gasto)
+  const s3 = await makeStore({ profile: { ...prof, smsCapture: { enabled: true, accounts: { '3001': 'cbq' } } }, accounts: accs })
+  const r3 = await ingest({ token: TOKEN, text: SAVER }, s3, NOW)
+  ok(s3.get(r3.body.id!)?.type === 'gasto', 'sin el nombre del titular: gasto (por eso hay que guardarlo)')
+}
 console.log(failures ? `\n${failures} FALLARON` : '\nTODO OK')
 if (failures) process.exit(1)

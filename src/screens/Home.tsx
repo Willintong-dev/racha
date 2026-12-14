@@ -17,6 +17,7 @@ import { SavingsAskCard } from '../components/SavingsCard'
 import { BudgetsCard } from '../components/BudgetsCard'
 import { OthersCard } from '../components/OthersCard'
 import { CloseDayCard } from '../components/CloseDay'
+import { SignExpiryBanner } from '../components/SignExpiryBanner'
 import { BankCheckCard } from '../components/BankCheckCard'
 import { FEATURES } from '../lib/features'
 import { Flame, TIERS } from '../components/Flame'
@@ -62,6 +63,7 @@ export function Home() {
         </motion.button>
       </div>
 
+      <SignExpiryBanner />
       <CloseDayCard />
 
       <BalanceCarousel accounts={accounts.filter((a) => !a.archived)} balances={balances} />

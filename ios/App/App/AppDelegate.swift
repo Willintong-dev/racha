@@ -84,13 +84,62 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    // MARK: Aviso de los 7 días (Apple ID gratis + Sideloadly)
+    // La firma de la app vence a los 7 días de instalarla: después no abre hasta reinstalarla. La fecha exacta viene en
+    // embedded.mobileprovision (dentro de la app). Un día antes llega un aviso, y la web la lee para mostrar el
+    // recordatorio en Inicio (CapacitorStorage.racha.signExpires).
+
+    private static let expiryNotice = "racha.signExpiry"
+
+    /// Fecha en que vence la firma de esta instalación (nil si la app no trae perfil, p. ej. en el simulador)
+    private func signExpiration() -> Date? {
+        guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+              let data = FileManager.default.contents(atPath: path),
+              let text = String(data: data, encoding: .isoLatin1),
+              let key = text.range(of: "<key>ExpirationDate</key>"),
+              let open = text.range(of: "<date>", range: key.upperBound..<text.endIndex),
+              let close = text.range(of: "</date>", range: open.upperBound..<text.endIndex)
+        else { return nil }
+        return ISO8601DateFormatter().date(from: String(text[open.upperBound..<close.lowerBound]))
+    }
+
+    private func scheduleExpiryReminder() {
+        guard let expires = signExpiration() else { return }
+        UserDefaults.standard.set(ISO8601DateFormatter().string(from: expires), forKey: "CapacitorStorage.racha.signExpires")
+        let center = UNUserNotificationCenter.current()
+        let remindAt = expires.addingTimeInterval(-24 * 3600)
+        let left = expires.timeIntervalSinceNow
+        guard left > 0 else { return }
+        // Ya queda menos de un día: avisa ya, una sola vez por instalación
+        let firedKey = "racha.signExpiryFired"
+        let stamp = ISO8601DateFormatter().string(from: expires)
+        var fireIn = remindAt.timeIntervalSinceNow
+        if fireIn <= 0 {
+            if UserDefaults.standard.string(forKey: firedKey) == stamp { return }
+            UserDefaults.standard.set(stamp, forKey: firedKey)
+            fireIn = 5
+        }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "es")
+        fmt.dateFormat = "EEEE d 'a las' h:mm a"
+        let content = UNMutableNotificationContent()
+        content.title = "⏳ Racha vence mañana"
+        content.body = "La app deja de abrir el \(fmt.string(from: expires)). Reinstálala con Sideloadly antes para no perder el ritmo (tus datos están en la nube)."
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: fireIn, repeats: false)
+        // Mismo id: al reinstalar (nueva fecha) reemplaza el aviso anterior
+        center.add(UNNotificationRequest(identifier: AppDelegate.expiryNotice, content: content, trigger: trigger))
+    }
+
     // MARK: Ciclo de vida
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Notificaciones propias de Racha (resultado de cada SMS): se pide permiso la primera vez que abres la app
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+            DispatchQueue.main.async { self.scheduleExpiryReminder() }
+        }
         needsUnlock = faceLockOn
         return true
     }
